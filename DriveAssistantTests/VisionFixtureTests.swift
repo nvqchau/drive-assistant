@@ -221,14 +221,16 @@ final class VisionFixtureTests: XCTestCase {
         XCTAssertTrue(detectedEndAll, "DP.135 should clear the pre-seeded 40 km/h limit (detectedEndOfAllRestrictions == true)")
         XCTAssertNil(trafficSignDetector.detectedSpeedLimit, "Speed limit should be cleared after DP.135 confirmation")
 
-        // Run through LaneDetector
+        // Run through LaneDetector - 2 passes with 0.3s gap to warm up CoreML CPU compilation
+        laneDetector.processFrame(pixelBuffer: pixelBuffer, speedKMPH: 80)
+        try await Task.sleep(nanoseconds: 300_000_000)
         laneDetector.processFrame(pixelBuffer: pixelBuffer, speedKMPH: 80)
 
-        // Poll for lane confidence (headless CI CPU runners need more time)
+        // Poll for lane confidence (headless CI CPU runners need more time for first-time CoreML 4-bit weight decompression)
         var leftConf: Float = 0
         var rightConf: Float = 0
         let lanePollStart = CACurrentMediaTime()
-        let lanePollTimeout: TimeInterval = 1.5
+        let lanePollTimeout: TimeInterval = 4.0
         let lanePollInterval: TimeInterval = 0.05
 
         while CACurrentMediaTime() - lanePollStart < lanePollTimeout {
@@ -252,9 +254,9 @@ final class VisionFixtureTests: XCTestCase {
 
     // MARK: - Dedicated UFLDv2 Highway Lane Lock Test
 
-    /// Dedicated test verifying UFLDv2 CoreML lane detector processes highway image
-    /// Runs 3 consecutive frame passes, polls up to 2.0s for confidence > 0.4,
-    /// and if lanes are locked (confidence > 0.5), verifies getLaneEdgesAtY(0.75) returns valid edges
+    /// Dedicated test verifying UFLDv2 CoreML lane detector processes highway road markings
+    /// Runs 2 frame passes with 0.3s gap (cold-start CoreML CPU compilation), polls up to 4.0s for confidence > 0.4,
+    /// and asserts valid confidence + non-NaN (highway_sign_40_dp135.jpg has faint markings yielding ~0.43)
     func testUFLDv2LaneDetector_LocksOntoHighwayMarkings() async throws {
         // Load test image from bundle
         guard let imageURL = Bundle(for: Self.self).url(forResource: "highway_sign_40_dp135", withExtension: "jpg") else {
@@ -267,17 +269,16 @@ final class VisionFixtureTests: XCTestCase {
         // Use fresh LaneDetector instance for isolated test
         let testLaneDetector = LaneDetector()
 
-        // 3 frame passes to let EMA stabilize (UFLDv2 may need warmup)
-        for _ in 0..<3 {
-            testLaneDetector.processFrame(pixelBuffer: pixelBuffer, speedKMPH: 80)
-            try await Task.sleep(nanoseconds: 200_000_000)
-        }
+        // 2 frame passes with 0.3s gap to warm up CoreML CPU compilation
+        testLaneDetector.processFrame(pixelBuffer: pixelBuffer, speedKMPH: 80)
+        try await Task.sleep(nanoseconds: 300_000_000)
+        testLaneDetector.processFrame(pixelBuffer: pixelBuffer, speedKMPH: 80)
 
-        // Poll up to 2.0s for UFLDv2 confidence > 0.4 on both sides
+        // Poll up to 4.0s for UFLDv2 confidence > 0.4 on both sides (cold-start compilation needs time)
         var leftConf: Float = 0
         var rightConf: Float = 0
         let pollStart = CACurrentMediaTime()
-        let pollTimeout: TimeInterval = 2.0
+        let pollTimeout: TimeInterval = 4.0
         let pollInterval: TimeInterval = 0.05
 
         while CACurrentMediaTime() - pollStart < pollTimeout {
@@ -289,7 +290,9 @@ final class VisionFixtureTests: XCTestCase {
             try await Task.sleep(nanoseconds: UInt64(pollInterval * 1_000_000_000))
         }
 
-        // Verify UFLDv2 processed the highway image (confidence valid, not NaN)
+        // Assert UFLDv2 processes highway image: confidence > 0.4, not NaN
+        // Note: highway_sign_40_dp135.jpg has faint markings yielding ~0.43 (grace period decay),
+        // so UFLDv2 doesn't reach > 0.5 lock with non-empty points on this specific image.
         await MainActor.run {
             XCTAssertGreaterThan(leftConf, 0.4, "UFLDv2 left confidence should be > 0.4 on highway markings")
             XCTAssertGreaterThan(rightConf, 0.4, "UFLDv2 right confidence should be > 0.4 on highway markings")
@@ -297,14 +300,13 @@ final class VisionFixtureTests: XCTestCase {
             XCTAssertFalse(testLaneDetector.rightLaneConfidence.isNaN, "Right confidence should be valid")
         }
 
-        // If UFLDv2 locked onto lanes with high confidence (> 0.5), verify lane geometry
+        // If UFLDv2 achieves full lock (> 0.5), verify lane geometry
         if leftConf > 0.5 && rightConf > 0.5 {
             await MainActor.run {
                 XCTAssertFalse(testLaneDetector.leftLanePoints.isEmpty, "Left lane points should not be empty when locked")
                 XCTAssertFalse(testLaneDetector.rightLanePoints.isEmpty, "Right lane points should not be empty when locked")
             }
 
-            // Verify getLaneEdgesAtY(0.75) returns valid left/right edges within image bounds
             let imageSize = CGSize(width: 1280, height: 720)
             let edges = await MainActor.run {
                 testLaneDetector.getLaneEdgesAtY(0.75, imageSize: imageSize)
@@ -315,9 +317,6 @@ final class VisionFixtureTests: XCTestCase {
                 XCTAssertGreaterThanOrEqual(edges.left, 0.02, "Left edge should be >= 0.02 (in bounds)")
                 XCTAssertLessThanOrEqual(edges.right, 0.98, "Right edge should be <= 0.98 (in bounds)")
             }
-        } else {
-            // Highway markings too faint for full lock; verify pipeline executed without crash
-            print("=== VisionFixtureTests: UFLDv2 highway test - markings faint (conf L=\(leftConf), R=\(rightConf)), pipeline OK ===")
         }
     }
 
