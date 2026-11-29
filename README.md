@@ -23,19 +23,20 @@
 - **TTC critical threshold:** Critical alerts only fire when GPS speed ≥ `25 km/h` (prevents false criticals at standstill); below `25 km/h` uses distance `< 3.5 m` gate instead.
 
 ### Lane detection & LDWS (Lane Departure Warning System)
-- **CoreImage + Vision contours** pipeline (no second CoreML model): enhances white/yellow lane markings in the lower road ROI, detects contours, classifies left/right by ROI center, fits **linear perspective lines** (`x = m*y + c`) via least-squares, and applies EMA smoothing (`α = 0.25`) with a 15-frame grace window.
+- **UFLDv2 CoreML row-anchor inference** (`ufldv2_lane_ios16.mlpackage`, ~98.5 MB 4-bit palettized) on Apple Neural Engine (device) / `.cpuOnly` (Simulator CI) with **CoreImage + Vision contours fallback**: primary pipeline runs `VNCoreMLRequest` with `.scaleFill` on the cropped road ROI (`roiTopY=0.38`…`roiBottomY=0.95`), parses `loc_row [1,200,72,4]` bin logits and `exist_row [1,2,72,4]` existence logits via stride-based access (Float16/Float32 agnostic), computes softmax existence probability >0.5, argmax bin with local softmax expectation over k±1, maps to normalized coordinates. Falls back to contour pipeline if UFLDv2 unavailable or yields < 4 anchors/lane.
 - **Local-contrast edge enhancement (fixes daytime asphalt over-saturation):** `enhanceLaneMarkings` replaces absolute brightness thresholding with local-contrast extraction — paint stripes brighter than surrounding asphalt. White: grayscale (`contrast=1.4`) → `CIUnsharpMask(radius=5, intensity=3)` → `CIColorThreshold(0.68)`. Yellow center: high-sat warm (`sat=3.0, contrast=1.6`) → `CIUnsharpMask(radius=5, intensity=2.5)` → `CIColorThreshold(0.56)`. Combined with `CIMaximumCompositing` + `CIMorphologyMaximum(radius=1.5)`.
 - **Slope validation:** Left lane must converge right toward horizon (`-2.2 ≤ m ≤ -0.10`), right lane must converge left (`0.10 ≤ m ≤ 2.2`) since Y decreases upward. Crossover guard ensures fitted top X at `roiTopY` stays on its side: left `topX < centerX - 0.02`, right `topX > centerX + 0.02`.
 - **ROI geometry:** Static trapezoid in normalized video space (top `0.38`, bottom `0.95`, top width `0.14`, bottom width `0.44`, center offset `laneCenterOffsetX`) — shared by CameraManager static ROI, LaneDetector, and ContentView static fallback.
 - **Single-line lane synthesis:** When only one side is detected with confidence > 0.5, the missing side is synthesized using perspective lane width `w(y) = 0.14 + 0.30 * ((y - 0.38) / (0.95 - 0.38))`, clamped to `[0.02, 0.98]`.
 - **Dashed-line support:** `classifyLaneLines` uses `max(width, height) >= 0.04` instead of aspect ratio; perspective lanes at ~45° have near-square bbox (aspectRatio ~0.7–1.4).
+- **EMA smoothing + grace window:** `α = 0.25` with 15-frame grace window (~0.5 s at 30 FPS) holding last confident fit with decaying confidence before fading to static fallback.
 - **Departure state machine:** `none` → `driftingLeft`/`driftingRight` (orange) when vehicle center is within 8% of a lane edge for `≥ 0.4 s`, or crosses it. Alert fires only on actual crossing with persistence + 3 s cooldown.
 - **Speed gating:** LDWS only arms when GPS speed ≥ configurable threshold (default `50 km/h`, range `40–70 km/h`).
 - **HUD visualization:** Dynamic straight lane carpet fading toward horizon; color shifts cyan → orange → red on drift/alert with pulsing dashed red on departure.
 - **Lane carpet clipping:** Static fallback trapezoid clipped at lead vehicle rear bumper (`vehicleRect.maxY`) with perspective-preserving linear interpolation of top width. Dynamic rails clipped at same boundary via exact Y-interpolation.
 - **Static fallback projection:** When dynamic lanes unavailable, static trapezoid defined in normalized video coordinates (`0...1` top-left origin) and projected through exact same `aspectFill` transform (`scale`, `xOffset`, `yOffset` using `cameraFrameSize`) as dynamic lanes — pixel-perfect alignment with CameraManager's lane filter boundaries on 19.5:9 screen.
 - **Out-of-ROI vehicles:** Subtle gray boxes for vehicles detected outside the lane polygon (no alerts).
-- **Diagnostics:** Emits `ldws_departure_alert` (on rising edge), `ldws_mode_changed` (dynamic↔static, throttled to 5 s), and **periodic `ldws_debug` every 2.0 s** (`contours=X leftPts=Y rightPts=Z leftConf=A rightConf=B dynamic=C`).
+- **Diagnostics:** Emits `ldws_departure_alert` (on rising edge), `ldws_mode_changed` (dynamic↔static, throttled to 5 s), and **periodic `ldws_debug` every 2.0 s** (`model=ufldv2|contours leftConf=A rightConf=B dynamic=C`).
 - **Thread-safety:** `NSLock` (`configLock`) protects `roiCenterOffsetX`, `isLDWSEnabled`, `minSpeedForDepartureAlert` accessed from main thread setters and background detection queue.
 
 ### Traffic Sign Recognition (TSR) — Vietnam Speed Limits & Advisory Signs
@@ -126,6 +127,7 @@
 DriveAssistant/
 ├── DriveAssistant.xcodeproj
 ├── vn_adas_unified_ios16.mlpackage/    # Unified 86-class CoreML model (vehicles + Vietnam signs, ~15 MB)
+├── ufldv2_lane_ios16.mlpackage/        # UFLDv2 lane detection (row-anchor, 4-bit palettized, ~98.5 MB)
 └── DriveAssistant/
     ├── Assets.xcassets
     ├── Info.plist                      # Camera/location usage, landscape support, launch screen
@@ -139,8 +141,8 @@ DriveAssistant/
         ├── LocationManager.swift       # When-in-use GPS speed/accuracy, astronomical night, weather trigger
         ├── WeatherService.swift        # Rate-limited Open-Meteo dry/wet lookup
         ├── AlertManager.swift          # Cooldowns, system sounds, Vietnamese speech, synthesized chimes (AVAudioEngine)
-        ├── DiagnosticsLogStore.swift   # Persistent daily JSONL logging + in-memory ring buffer (5000), eventPublisher, export/clear
-        ├── LaneDetector.swift          # CoreImage/Vision contour lane detection, local-contrast edge enhancement (CIUnsharpMask), linear fit, EMA, single-line synthesis, LDWS state machine, periodic ldws_debug
+        ├── DiagnosticsLogStore.swift   # Persistent daily JSONL logging + in-memory ring buffer (5000), eventPublisher, export/clear (FileHandle leak fixed)
+        ├── LaneDetector.swift          # UFLDv2 CoreML row-anchor inference (ANE) + Vision contours fallback, stride-based tensor parsing, EMA+grace, single-line synthesis, LDWS
         ├── MotionManager.swift         # CMMotionManager gravity-vector attitude, mount profile, horizon calibration, mount-shift (2 s @ 3.5°)
         ├── RoadMetadataService.swift   # Overpass API (OSM) road-type lookup for TT38: oneway, dual_carriageway, lanes, maxspeed, landuse, admin_level=8
         └── TrafficSignDetector.swift   # Shared observations from unified model, hybrid YOLO+OCR, confirmation state, advisory badge
@@ -157,8 +159,9 @@ The app intentionally avoids a separate distance manager: `CameraManager` owns V
 - Camera and location permissions
 - Internet only for automatic wet-road detection and OSM Overpass queries; the remainder of the pipeline works offline
 
-CoreML model included in the repository and configured as target resource:
+CoreML models included in the repository and configured as target resources:
 - `vn_adas_unified_ios16.mlpackage` — unified 86-class model (4 vehicles + 82 Vietnam signs, ~15 MB)
+- `ufldv2_lane_ios16.mlpackage` — UFLDv2 lane detection (row-anchor, 4-bit palettized, ~98.5 MB), runs on ANE (device) / CPU (Simulator)
 
 ---
 
@@ -188,7 +191,7 @@ CoreML model included in the repository and configured as target resource:
 - **Code Coverage Report:** Step summary shows per-file coverage for `DriveAssistant.app` target only (clean table via `xcrun xccov view --files-for-target DriveAssistant.app`).
 
 ### Testing & Code Coverage
-- **82 unit tests** across 5 suites: `BusinessLogicCoverageTests`, `LaneAndMotionTests`, `TT38AndTSRPrecedenceTests`, `TrafficSignDetectorProcessObservationsTests`, `VisionFixtureTests`.
+- **83 unit tests** across 6 suites: `BusinessLogicCoverageTests`, `ConcurrencyTests`, `LaneAndMotionTests`, `TT38AndTSRPrecedenceTests`, `TrafficSignDetectorProcessObservationsTests`, `VisionFixtureTests`.
 - **Coverage: 61.13%** (4354/7122 lines) for `DriveAssistant.app` target.
 - **Key coverage tests (`BusinessLogicCoverageTests`):**
   - `TC01`: Manual speed sign tap clear → reverts to TT38 statutory
@@ -200,6 +203,7 @@ CoreML model included in the repository and configured as target resource:
   - `TC07`: SettingsView renders all conditional sections (VI/EN, mount profile, TSR/LDWS toggles)
   - `TC08`: LocationManager indoor stationary, outdoor moving, inaccurate fix isolation
   - `TC09`: DiagnosticsLogStore record/export/clear with FileHandle leak fix + daily-log isolation
+- **Actor concurrency:** `ConcurrencyTests.testDiagnosticsLogStoreConcurrentWritesAndClear()` validates `DiagnosticsLogStore` actor isolation with `await store.record()` / `await store.clear()` in parallel `Task.detached` calls.
 - **Test isolation:** `LaneAndMotionTests.setUp()` resets `MotionManager` `@AppStorage` profile to prevent cross-test pollution.
 
 ---
