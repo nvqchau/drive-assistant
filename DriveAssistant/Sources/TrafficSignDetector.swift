@@ -19,6 +19,9 @@ final class TrafficSignDetector: ObservableObject {
 
     /// Test helper to set detected speed limit directly
     func setDetectedSpeedLimitForTest(_ limit: Int?) {
+        stateLock.lock()
+        internalDetectedSpeedLimit = limit
+        stateLock.unlock()
         detectedSpeedLimit = limit
     }
 
