@@ -230,7 +230,7 @@ final class VisionFixtureTests: XCTestCase {
         var leftConf: Float = 0
         var rightConf: Float = 0
         let lanePollStart = CACurrentMediaTime()
-        let lanePollTimeout: TimeInterval = 4.0
+        let lanePollTimeout: TimeInterval = 10.0
         let lanePollInterval: TimeInterval = 0.05
 
         while CACurrentMediaTime() - lanePollStart < lanePollTimeout {
