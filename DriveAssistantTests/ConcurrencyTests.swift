@@ -2,23 +2,23 @@ import XCTest
 @testable import DriveAssistant
 
 final class ConcurrencyTests: XCTestCase {
-    func testDiagnosticsLogStoreConcurrentWritesAndClear() {
+    func testDiagnosticsLogStoreConcurrentWritesAndClear() async {
         let store = DiagnosticsLogStore()
         let expectation = expectation(description: "Concurrent tasks")
         expectation.expectedFulfillmentCount = 2
 
-        DispatchQueue.global().async {
+        Task.detached {
             for i in 0..<100 {
-                store.record(type: "test_\(i)")
+                await store.record(type: "test_\(i)")
             }
             expectation.fulfill()
         }
 
-        DispatchQueue.global().async {
-            store.clear()
+        Task.detached {
+            await store.clear()
             expectation.fulfill()
         }
 
-        waitForExpectations(timeout: 5.0)
+        await fulfillment(of: [expectation], timeout: 5.0)
     }
 }

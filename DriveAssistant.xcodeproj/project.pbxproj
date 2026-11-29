@@ -21,6 +21,8 @@
 		00000000000000000000002C /* MotionManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000002B /* MotionManager.swift */; };
 		00000000000000000000003A /* LaneDetector.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000039 /* LaneDetector.swift */; };
 		00000000000000000000004B /* vn_adas_unified_ios16.mlpackage in Resources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000004A /* vn_adas_unified_ios16.mlpackage */; };
+		000000000000000000000061 /* ufldv2_lane_ios16.mlpackage in Resources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000060 /* ufldv2_lane_ios16.mlpackage */; };
+		000000000000000000000062 /* ufldv2_lane_ios16.mlpackage in Resources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000060 /* ufldv2_lane_ios16.mlpackage */; };
 		00000000000000000000005A /* TT38AndTSRPrecedenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000057 /* TT38AndTSRPrecedenceTests.swift */; };
 		00000000000000000000005B /* RoadMetadataParsingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000058 /* RoadMetadataParsingTests.swift */; };
 		00000000000000000000005C /* LaneAndMotionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000059 /* LaneAndMotionTests.swift */; };
@@ -62,6 +64,7 @@
 		00000000000000000000002B /* MotionManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveAssistant/Sources/MotionManager.swift; sourceTree = SOURCE_ROOT; };
 		000000000000000000000039 /* LaneDetector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveAssistant/Sources/LaneDetector.swift; sourceTree = SOURCE_ROOT; };
 		00000000000000000000004A /* vn_adas_unified_ios16.mlpackage */ = {isa = PBXFileReference; lastKnownFileType = wrapper.coreml; path = vn_adas_unified_ios16.mlpackage; sourceTree = SOURCE_ROOT; };
+		000000000000000000000060 /* ufldv2_lane_ios16.mlpackage */ = {isa = PBXFileReference; lastKnownFileType = wrapper.coreml; path = ufldv2_lane_ios16.mlpackage; sourceTree = SOURCE_ROOT; };
 		000000000000000000000056 /* DriveAssistantTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = DriveAssistantTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		000000000000000000000057 /* TT38AndTSRPrecedenceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveAssistantTests/TT38AndTSRPrecedenceTests.swift; sourceTree = SOURCE_ROOT; };
 		000000000000000000000058 /* RoadMetadataParsingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveAssistantTests/RoadMetadataParsingTests.swift; sourceTree = SOURCE_ROOT; };
@@ -128,6 +131,7 @@
 			isa = PBXGroup;
 			children = (
 				00000000000000000000004A /* vn_adas_unified_ios16.mlpackage */,
+				000000000000000000000060 /* ufldv2_lane_ios16.mlpackage */,
 			);
 			path = Resources;
 			sourceTree = SOURCE_ROOT;
@@ -235,6 +239,7 @@
 			files = (
 				00000000000000000000002A /* Assets.xcassets in Resources */,
 				00000000000000000000004B /* vn_adas_unified_ios16.mlpackage in Resources */,
+				000000000000000000000061 /* ufldv2_lane_ios16.mlpackage in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -246,6 +251,7 @@
 				F1A2B3C4D5E6F7A8B9C0D1E2 /* urban_sign_60.jpg in Resources */,
 				F1A2B3C4D5E6F7A8B9C0D1E3 /* highway_sign_40_dp135.jpg in Resources */,
 				F1A2B3C4D5E6F7A8B9C0D1EA /* TestFixtures in Resources */,
+				000000000000000000000062 /* ufldv2_lane_ios16.mlpackage in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

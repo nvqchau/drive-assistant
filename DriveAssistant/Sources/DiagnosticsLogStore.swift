@@ -34,27 +34,27 @@ final actor DiagnosticsLogStore {
 
     func record(type: String, speedKMPH: Double? = nil, distanceMeters: Double? = nil, isDangerous: Bool? = nil, orientation: String? = nil, details: String? = nil) {
         let event = DiagnosticEvent(timestamp: Date(), type: type, speedKMPH: speedKMPH, distanceMeters: distanceMeters, isDangerous: isDangerous, orientation: orientation, details: details)
-        
+
         events.append(event)
         if events.count > maxEvents {
             events.removeFirst(events.count - maxEvents)
         }
 
-        // Persist to daily JSONL file
-        writeEventToDailyLog(event)
+        // Persist to daily JSONL file (async, non-blocking)
+        Task { await writeEventToDailyLog(event) }
 
         // Emit event for real-time observers
         eventPublisher.send(event)
     }
 
-    private func writeEventToDailyLog(_ event: DiagnosticEvent) {
+    private func writeEventToDailyLog(_ event: DiagnosticEvent) async {
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: Date())
 
         // Check if we need to rotate to a new day's file
         if currentDailyLogDate != today {
             closeCurrentDailyLog()
-            openDailyLogForDate(today)
+            await openDailyLogForDate(today)
         }
 
         guard let handle = currentDailyLogHandle else { return }
@@ -72,7 +72,7 @@ final actor DiagnosticsLogStore {
         }
     }
 
-    private func openDailyLogForDate(_ date: Date) {
+    private func openDailyLogForDate(_ date: Date) async {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd"
         let fileName = "DriveAssistant-\(formatter.string(from: date)).jsonl"
@@ -101,13 +101,13 @@ final actor DiagnosticsLogStore {
         currentDailyLogDate = nil
     }
 
-    func clear() {
+    func clear() async {
         events.removeAll()
         closeCurrentDailyLog()
-        deleteAllDailyLogs()
+        await deleteAllDailyLogs()
     }
 
-    private func deleteAllDailyLogs() {
+    private func deleteAllDailyLogs() async {
         let documentsURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first ?? FileManager.default.temporaryDirectory
         let logsDir = documentsURL.appendingPathComponent("DriveAssistantLogs", isDirectory: true)
 

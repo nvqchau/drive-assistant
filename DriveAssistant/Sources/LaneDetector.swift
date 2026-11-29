@@ -6,8 +6,7 @@ import os
 import Vision
 import UIKit
 
-/// Lightweight lane detection using CoreImage + Vision contours (no second CoreML model)
-/// Detects white/yellow lane markings in the lower road ROI, fits left/right boundaries with EMA
+/// Lane detection with UFLDv2 row-anchor inference (Apple Neural Engine) + Vision contours fallback
 final class LaneDetector: ObservableObject {
     // MARK: - Published State
     @Published private(set) var leftLanePoints: [CGPoint] = []
@@ -18,6 +17,10 @@ final class LaneDetector: ObservableObject {
     @Published private(set) var departureState: DepartureState = .none
     @Published private(set) var departureAlertActive = false
     @Published private(set) var isSpeedGated = false  // true when GPS speed < ldwsMinSpeedKmh
+
+    // UFLDv2 CoreML model
+    private var ufldv2Model: MLModel?
+    private var ufldv2VisionModel: VNCoreMLModel?
 
     struct LaneState {
         let leftLanePoints: [CGPoint]
@@ -124,17 +127,131 @@ final class LaneDetector: ObservableObject {
         self.diagnostics = diagnostics
     }
 
+    init() {
+        loadUFLDv2Model()
+    }
+
+    private func loadUFLDv2Model() {
+        let config = MLModelConfiguration()
+        #if targetEnvironment(simulator)
+        config.computeUnits = .cpuOnly
+        #else
+        config.computeUnits = .cpuAndNeuralEngine
+        #endif
+        let extensions = ["mlmodelc"]
+        for ext in extensions {
+            if let modelURL = Bundle.main.url(forResource: "ufldv2_lane_ios16", withExtension: ext),
+               let model = try? MLModel(contentsOf: modelURL, configuration: config) {
+                ufldv2Model = model
+                // Cache VNCoreMLModel for reuse across frames
+                if let visionModel = try? VNCoreMLModel(for: model) {
+                    ufldv2VisionModel = visionModel
+                }
+                logger.info("UFLDv2 model loaded from .\(ext) on \(config.computeUnits == .cpuOnly ? "CPU" : "ANE")")
+                break
+            }
+        }
+        if ufldv2Model == nil {
+            logger.error("Failed to load UFLDv2 model (tried .mlmodelc)")
+        }
+    }
+
     func processFrame(pixelBuffer: CVPixelBuffer, speedKMPH: Double) {
         queue.async { [weak self] in
             self?.detectLanes(pixelBuffer: pixelBuffer, speedKMPH: speedKMPH)
         }
     }
-    
+
     private func detectLanes(pixelBuffer: CVPixelBuffer, speedKMPH: Double) {
         let image = CIImage(cvPixelBuffer: pixelBuffer)
         let width = CVPixelBufferGetWidth(pixelBuffer)
         let height = CVPixelBufferGetHeight(pixelBuffer)
 
+        // Try UFLDv2 row-anchor inference first
+        if let model = ufldv2Model,
+           let (leftFit, rightFit) = runUFLDv2Inference(pixelBuffer: pixelBuffer, imageSize: CGSize(width: width, height: height)) {
+
+            // Apply EMA smoothing with grace window
+            let (smoothedLeft, smoothedRight, leftConf, rightConf) = applyEMAWithGrace(leftFit: leftFit, rightFit: rightFit)
+
+            // Single-Line Lane Synthesis
+            var finalLeft = smoothedLeft
+            var finalRight = smoothedRight
+            var finalLeftConf = leftConf
+            var finalRightConf = rightConf
+
+            if leftConf > 0.5 && rightConf <= 0.5 && !smoothedLeft.isEmpty {
+                finalRight = synthesizeRightLaneFromLeft(smoothedLeft)
+                finalRightConf = 0.65
+            } else if rightConf > 0.5 && leftConf <= 0.5 && !smoothedRight.isEmpty {
+                finalLeft = synthesizeLeftLaneFromRight(smoothedRight)
+                finalLeftConf = 0.65
+            }
+
+            // Periodic ldws_debug diagnostic logging (every 2.0s)
+            let now = CACurrentMediaTime()
+            if now - lastLaneDebugLogTime >= 2.0 {
+                lastLaneDebugLogTime = now
+                let diagLeftConf = finalLeftConf
+                let diagRightConf = finalRightConf
+                let diagDynamic = finalLeftConf > 0.5 && finalRightConf > 0.5
+                Task { [weak self] in
+                    await self?.diagnostics?.record(type: "ldws_debug",
+                        details: "model=ufldv2 leftConf=\(String(format: "%.2f", diagLeftConf)) rightConf=\(String(format: "%.2f", diagRightConf)) dynamic=\(diagDynamic)")
+                }
+            }
+
+            // Update internal state under lock, then publish on main thread
+            stateLock.lock()
+            internalLeftLanePoints = finalLeft
+            internalRightLanePoints = finalRight
+            internalLeftLaneConfidence = finalLeftConf
+            internalRightLaneConfidence = finalRightConf
+            let isActive = finalLeftConf > 0.5 || finalRightConf > 0.5
+            stateLock.unlock()
+
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.stateLock.lock()
+                self.leftLanePoints = self.internalLeftLanePoints
+                self.rightLanePoints = self.internalRightLanePoints
+                self.leftLaneConfidence = self.internalLeftLaneConfidence
+                self.rightLaneConfidence = self.internalRightLaneConfidence
+                self.isLaneDetectionActive = isActive
+                self.stateLock.unlock()
+
+                // Update speed gating status for HUD
+                self.configLock.lock()
+                let minSpeed = self.minSpeedForDepartureAlert
+                let roiOffset = self.roiCenterOffsetX
+                self.configLock.unlock()
+                self.isSpeedGated = speedKMPH < minSpeed
+
+                // Lane-mode transition logging (throttled to 5s)
+                let dynamicMode = finalLeftConf > 0.5 && finalRightConf > 0.5
+                if dynamicMode != self.lastDynamicMode {
+                    let now = CACurrentMediaTime()
+                    if now - self.lastModeChangeTime >= 5.0 {
+                        self.lastModeChangeTime = now
+                        let diagDynamic = dynamicMode
+                        let diagLeftConf = finalLeftConf
+                        let diagRightConf = finalRightConf
+                        let diagSpeed = speedKMPH
+                        Task { [weak self] in
+                            await self?.diagnostics?.record(type: "ldws_mode_changed",
+                                details: "dynamic=\(diagDynamic), leftConf=\(String(format: "%.2f", diagLeftConf)), rightConf=\(String(format: "%.2f", diagRightConf)), speedKMPH=\(String(format: "%.1f", diagSpeed))")
+                        }
+                    }
+                    self.lastDynamicMode = dynamicMode
+                }
+
+                // Check lane departure with anti-false-positive logic
+                self.checkLaneDeparture(speedKMPH: speedKMPH, vehicleCenterX: 0.5 + Double(roiOffset))
+            }
+            return
+        }
+
+        // Fallback: Vision contours pipeline
         // Crop to lower road region (ROI trapezoid area)
         let cropRect = calculateROICropRect(imageExtent: image.extent)
         let croppedImage = image.cropped(to: cropRect)
@@ -158,7 +275,7 @@ final class LaneDetector: ObservableObject {
 
         // Fit polynomial curves to lane lines (pass normalizedCropRect for consistent coordinate mapping)
         let (leftFit, rightFit) = fitLaneCurves(leftLines: leftLines, rightLines: rightLines, cropRect: normalizedCropRect, imageSize: CGSize(width: width, height: height))
-        
+
         // Apply EMA smoothing with grace window
         let (smoothedLeft, smoothedRight, leftConf, rightConf) = applyEMAWithGrace(leftFit: leftFit, rightFit: rightFit)
 
@@ -243,7 +360,195 @@ final class LaneDetector: ObservableObject {
             self.checkLaneDeparture(speedKMPH: speedKMPH, vehicleCenterX: 0.5 + Double(roiOffset))
         }
     }
-    
+
+    private func runUFLDv2Inference(pixelBuffer: CVPixelBuffer, imageSize: CGSize) -> (left: [CGPoint]?, right: [CGPoint]?)? {
+        guard let model = ufldv2Model, let visionModel = ufldv2VisionModel else { return nil }
+
+        // Crop to lower road ROI (roiTopY=0.38, roiBottomY=0.95) - same as fallback pipeline
+        let ciImage = CIImage(cvPixelBuffer: pixelBuffer)
+        let cropRect = calculateROICropRect(imageExtent: ciImage.extent)
+        let croppedImage = ciImage.cropped(to: cropRect)
+
+        // Translate cropped image back to origin (0,0) so UFLDv2 evaluates exact road strip
+        let normalizedCrop = croppedImage.transformed(by: CGAffineTransform(translationX: -cropRect.origin.x, y: -cropRect.origin.y))
+
+        var leftFit: [CGPoint]?
+        var rightFit: [CGPoint]?
+        let semaphore = DispatchSemaphore(value: 0)
+
+        let request = VNCoreMLRequest(model: visionModel) { [weak self] request, error in
+            defer { semaphore.signal() }
+            if let error = error {
+                self?.logger.error("UFLDv2 inference failed: \(error.localizedDescription, privacy: .public)")
+                return
+            }
+            guard let observations = request.results as? [VNCoreMLFeatureValueObservation] else {
+                self?.logger.error("UFLDv2: no feature value observations")
+                return
+            }
+
+            // Parse outputs: loc_row [1, 200, 72, 4] and exist_row [1, 2, 72, 4]
+            var locRowArray: MLMultiArray?
+            var existRowArray: MLMultiArray?
+
+            for obs in observations {
+                if obs.featureName == "loc_row" {
+                    locRowArray = obs.featureValue.multiArrayValue
+                } else if obs.featureName == "exist_row" {
+                    existRowArray = obs.featureValue.multiArrayValue
+                }
+            }
+
+            guard let locRow = locRowArray, let existRow = existRowArray else {
+                self?.logger.error("UFLDv2: missing loc_row or exist_row output")
+                return
+            }
+
+            // Verify shapes
+            guard locRow.shape.count == 4, locRow.shape[0] == 1, locRow.shape[1] == 200, locRow.shape[2] == 72, locRow.shape[3] == 4 else {
+                self?.logger.error("UFLDv2: unexpected loc_row shape \(locRow.shape)")
+                return
+            }
+            guard existRow.shape.count == 4, existRow.shape[0] == 1, existRow.shape[1] == 2, existRow.shape[2] == 72, existRow.shape[3] == 4 else {
+                self?.logger.error("UFLDv2: unexpected exist_row shape \(existRow.shape)")
+                return
+            }
+
+            let (lf, rf) = self?.parseUFLDv2Outputs(locRow: locRow, existRow: existRow) ?? (nil, nil)
+            leftFit = lf
+            rightFit = rf
+        }
+        request.imageCropAndScaleOption = .scaleFill
+
+        // Pass normalized crop (road ROI at origin) instead of full pixelBuffer
+        let handler = VNImageRequestHandler(ciImage: normalizedCrop, orientation: .up, options: [:])
+        do {
+            try handler.perform([request])
+        } catch {
+            logger.error("UFLDv2 Vision handler failed: \(error.localizedDescription, privacy: .public)")
+            return nil
+        }
+
+        semaphore.wait()
+
+        // Require >= 4 valid anchor points per lane
+        if let left = leftFit, left.count >= 4,
+           let right = rightFit, right.count >= 4 {
+            return (left, right)
+        }
+        if let left = leftFit, left.count >= 4, rightFit == nil {
+            return (left, nil)
+        }
+        if let right = rightFit, right.count >= 4, leftFit == nil {
+            return (nil, right)
+        }
+        return nil
+    }
+
+    private func parseUFLDv2Outputs(locRow: MLMultiArray, existRow: MLMultiArray) -> (left: [CGPoint]?, right: [CGPoint]?) {
+        // loc_row: [1, 200, 72, 4] -> bin logits for 200 positions, 72 rows, 4 lanes
+        // exist_row: [1, 2, 72, 4] -> existence logits [bg, fg] for 72 rows, 4 lanes
+        // We care about ego-left (lane=1) and ego-right (lane=2)
+
+        let numRows = 72
+        let numBins = 200
+        let numLanes = 4
+
+        // Strides for safe access (handles both Float16 and Float32)
+        let locStrides = locRow.strides.map { $0.intValue }
+        let existStrides = existRow.strides.map { $0.intValue }
+
+        // Handle both Float16 and Float32 data types
+        let locIsFloat16 = locRow.dataType == .float16
+        let existIsFloat16 = existRow.dataType == .float16
+
+        func locAt(_ b: Int, _ r: Int, _ l: Int) -> Float {
+            let idx = b * locStrides[1] + r * locStrides[2] + l * locStrides[3]
+            if locIsFloat16 {
+                let ptr = locRow.dataPointer.assumingMemoryBound(to: Float16.self)
+                return Float(ptr[idx])
+            } else {
+                let ptr = locRow.dataPointer.assumingMemoryBound(to: Float.self)
+                return ptr[idx]
+            }
+        }
+
+        func existAt(_ c: Int, _ r: Int, _ l: Int) -> Float {
+            let idx = c * existStrides[1] + r * existStrides[2] + l * existStrides[3]
+            if existIsFloat16 {
+                let ptr = existRow.dataPointer.assumingMemoryBound(to: Float16.self)
+                return Float(ptr[idx])
+            } else {
+                let ptr = existRow.dataPointer.assumingMemoryBound(to: Float.self)
+                return ptr[idx]
+            }
+        }
+
+        // Process ego-left (lane=1) and ego-right (lane=2)
+        var leftPoints: [CGPoint] = []
+        var rightPoints: [CGPoint] = []
+
+        let roiHeight = roiBottomY - roiTopY
+
+        for lane in 1...2 {
+            var lanePoints: [CGPoint] = []
+
+            for r in 0..<numRows {
+                // Crop-relative y: 0.42 at top of crop, 1.0 at bottom
+                let yCrop = 0.42 + (0.58 * Double(r) / Double(numRows - 1))
+
+                // Existence probability (softmax over 2 classes)
+                let bgLogit = existAt(0, r, lane)
+                let fgLogit = existAt(1, r, lane)
+                let expBg = exp(bgLogit)
+                let expFg = exp(fgLogit)
+                let pExist = expFg / (expBg + expFg)
+
+                guard pExist > 0.5 else { continue }
+
+                // Find argmax bin across 200 positions
+                var bestBin = 0
+                var bestVal = -Float.infinity
+                for b in 0..<numBins {
+                    let val = locAt(b, r, lane)
+                    if val > bestVal {
+                        bestVal = val
+                        bestBin = b
+                    }
+                }
+
+                // Local softmax expectation over [k-1, k, k+1]
+                let startBin = max(0, bestBin - 1)
+                let endBin = min(numBins - 1, bestBin + 1)
+                var sumExp: Float = 0
+                var weightedSum: Float = 0
+                for b in startBin...endBin {
+                    let val = locAt(b, r, lane)
+                    let e = exp(val)
+                    sumExp += e
+                    weightedSum += Float(b) * e
+                }
+                let expectedBin = sumExp > 0 ? weightedSum / sumExp : Float(bestBin)
+                let x = expectedBin / Float(numBins - 1)  // normalized 0...1 in crop
+
+                // Map yCrop back to full-frame normalized top-left
+                let y = roiTopY + CGFloat(yCrop) * roiHeight
+
+                lanePoints.append(CGPoint(x: CGFloat(x), y: y))
+            }
+
+            if lanePoints.count >= 4 {
+                if lane == 1 {
+                    leftPoints = lanePoints
+                } else {
+                    rightPoints = lanePoints
+                }
+            }
+        }
+
+        return (leftPoints.isEmpty ? nil : leftPoints, rightPoints.isEmpty ? nil : rightPoints)
+    }
+
     private func calculateROICropRect(imageExtent: CGRect) -> CGRect {
         // CIImage extent uses bottom-left origin (y=0 at bottom).
         // roiTopY/roiBottomY are top-down ratios (0=top, 1=bottom).
