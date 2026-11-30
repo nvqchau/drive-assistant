@@ -23,7 +23,7 @@
 - **TTC critical threshold:** Critical alerts only fire when GPS speed ≥ `25 km/h` (prevents false criticals at standstill); below `25 km/h` uses distance `< 3.5 m` gate instead.
 
 ### Lane detection & LDWS (Lane Departure Warning System)
-- **UFLDv2 CoreML row-anchor inference** (`ufldv2_lane_ios16.mlpackage`, ~98.5 MB 4-bit palettized) on Apple Neural Engine (device) / `.cpuOnly` (Simulator CI) with **CoreImage + Vision contours fallback**: primary pipeline runs `VNCoreMLRequest` with `.scaleFill` on the cropped road ROI (`roiTopY=0.38`…`roiBottomY=0.95`), parses `loc_row [1,200,72,4]` bin logits and `exist_row [1,2,72,4]` existence logits via stride-based access (Float16/Float32 agnostic), computes softmax existence probability >0.5, argmax bin with local softmax expectation over k±1, maps to normalized coordinates. Falls back to contour pipeline if UFLDv2 unavailable or yields < 4 anchors/lane.
+- **UFLDv2 CoreML row-anchor inference** (`ufldv2_lane_ios16.mlpackage`, ~98.5 MB 4-bit palettized) on Apple Neural Engine (device) / `.cpuOnly` (Simulator CI) with **CoreImage + Vision contours fallback**: primary pipeline runs `VNCoreMLRequest` with `.scaleFill` on **CULane crop_ratio=0.6** (bottom 60% of frame, y=0.40…1.0), parses `loc_row [1,200,72,4]` bin logits and `exist_row [1,2,72,4]` existence logits via **safe MLMultiArray multidimensional subscripting** (handles memory alignment/padding automatically), computes softmax existence probability >0.35 (CULane official threshold), argmax bin with local softmax expectation over k±1, maps to normalized coordinates with x clamped to [0.02, 0.98]. Falls back to contour pipeline if UFLDv2 unavailable or yields < 4 anchors/lane.
 - **Local-contrast edge enhancement (fixes daytime asphalt over-saturation):** `enhanceLaneMarkings` replaces absolute brightness thresholding with local-contrast extraction — paint stripes brighter than surrounding asphalt. White: grayscale (`contrast=1.4`) → `CIUnsharpMask(radius=5, intensity=3)` → `CIColorThreshold(0.68)`. Yellow center: high-sat warm (`sat=3.0, contrast=1.6`) → `CIUnsharpMask(radius=5, intensity=2.5)` → `CIColorThreshold(0.56)`. Combined with `CIMaximumCompositing` + `CIMorphologyMaximum(radius=1.5)`.
 - **Slope validation:** Left lane must converge right toward horizon (`-2.2 ≤ m ≤ -0.10`), right lane must converge left (`0.10 ≤ m ≤ 2.2`) since Y decreases upward. Crossover guard ensures fitted top X at `roiTopY` stays on its side: left `topX < centerX - 0.02`, right `topX > centerX + 0.02`.
 - **ROI geometry:** Static trapezoid in normalized video space (top `0.38`, bottom `0.95`, top width `0.14`, bottom width `0.44`, center offset `laneCenterOffsetX`) — shared by CameraManager static ROI, LaneDetector, and ContentView static fallback.
@@ -127,7 +127,7 @@
 DriveAssistant/
 ├── DriveAssistant.xcodeproj
 ├── vn_adas_unified_ios16.mlpackage/    # Unified 86-class CoreML model (vehicles + Vietnam signs, ~15 MB)
-├── ufldv2_lane_ios16.mlpackage/        # UFLDv2 lane detection (row-anchor, 4-bit palettized, ~98.5 MB)
+├── ufldv2_lane_ios16.mlpackage/        # UFLDv2 lane detection (CULane crop_ratio=0.6, 4-bit palettized, ~98.5 MB)
 └── DriveAssistant/
     ├── Assets.xcassets
     ├── Info.plist                      # Camera/location usage, landscape support, launch screen
@@ -159,9 +159,9 @@ The app intentionally avoids a separate distance manager: `CameraManager` owns V
 - Camera and location permissions
 - Internet only for automatic wet-road detection and OSM Overpass queries; the remainder of the pipeline works offline
 
-CoreML models included in the repository and configured as target resources:
+CoreML models included in the repository and configured as target resources (both `.mlpackage` format):
 - `vn_adas_unified_ios16.mlpackage` — unified 86-class model (4 vehicles + 82 Vietnam signs, ~15 MB)
-- `ufldv2_lane_ios16.mlpackage` — UFLDv2 lane detection (row-anchor, 4-bit palettized, ~98.5 MB), runs on ANE (device) / CPU (Simulator)
+- `ufldv2_lane_ios16.mlpackage` — UFLDv2 lane detection (row-anchor, 4-bit palettized, ~98.5 MB), CULane crop_ratio=0.6, runs on ANE (device) / CPU (Simulator)
 
 ---
 
@@ -191,7 +191,7 @@ CoreML models included in the repository and configured as target resources:
 - **Code Coverage Report:** Step summary shows per-file coverage for `DriveAssistant.app` target only (clean table via `xcrun xccov view --files-for-target DriveAssistant.app`).
 
 ### Testing & Code Coverage
-- **83 unit tests** across 6 suites: `BusinessLogicCoverageTests`, `ConcurrencyTests`, `LaneAndMotionTests`, `TT38AndTSRPrecedenceTests`, `TrafficSignDetectorProcessObservationsTests`, `VisionFixtureTests`.
+- **87 unit tests** across 6 suites: `BusinessLogicCoverageTests`, `ConcurrencyTests`, `LaneAndMotionTests`, `TT38AndTSRPrecedenceTests`, `TrafficSignDetectorProcessObservationsTests`, `VisionFixtureTests`.
 - **Coverage: 61.13%** (4354/7122 lines) for `DriveAssistant.app` target.
 - **Key coverage tests (`BusinessLogicCoverageTests`):**
   - `TC01`: Manual speed sign tap clear → reverts to TT38 statutory
