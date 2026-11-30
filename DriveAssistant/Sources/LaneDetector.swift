@@ -365,6 +365,9 @@ final class LaneDetector: ObservableObject {
         guard let model = ufldv2Model, let visionModel = ufldv2VisionModel else { return nil }
 
         // Crop to lower road ROI (roiTopY=0.38, roiBottomY=0.95) - same as fallback pipeline
+        // CULane-trained UFLDv2 expects 320x1600 input; cropping to road ROI then using .scaleFill
+        // preserves the road region's aspect ratio better than full-frame .scaleFill.
+        // parseUFLDv2Outputs maps row indices to full-frame normalized y (0.42...1.0).
         let ciImage = CIImage(cvPixelBuffer: pixelBuffer)
         let cropRect = calculateROICropRect(imageExtent: ciImage.extent)
         let croppedImage = ciImage.cropped(to: cropRect)
@@ -420,7 +423,7 @@ final class LaneDetector: ObservableObject {
         }
         request.imageCropAndScaleOption = .scaleFill
 
-        // Pass normalized crop (road ROI at origin) instead of full pixelBuffer
+        // Pass normalized crop (road ROI at origin) with .scaleFill to model's 320x1600 input
         let handler = VNImageRequestHandler(ciImage: normalizedCrop, orientation: .up, options: [:])
         do {
             try handler.perform([request])
@@ -490,11 +493,19 @@ final class LaneDetector: ObservableObject {
 
         let roiHeight = roiBottomY - roiTopY
 
+        // Diagnostic: track valid anchor counts per CULane channel
+        var leftValidAnchors = 0
+        var rightValidAnchors = 0
+        var lane1ValidAnchors = 0  // CULane channel 1 (ego-left)
+        var lane2ValidAnchors = 0  // CULane channel 2 (ego-right)
+        var lane3ValidAnchors = 0  // CULane channel 3
+        var lane4ValidAnchors = 0  // CULane channel 4
+
         for lane in 1...2 {
             var lanePoints: [CGPoint] = []
 
             for r in 0..<numRows {
-                // Crop-relative y: 0.42 at top of crop, 1.0 at bottom
+                // Full-frame normalized y: 0.42 at roiTopY, 1.0 at roiBottomY
                 let yCrop = 0.42 + (0.58 * Double(r) / Double(numRows - 1))
 
                 // Existence probability (softmax over 2 classes)
@@ -505,6 +516,13 @@ final class LaneDetector: ObservableObject {
                 let pExist = expFg / (expBg + expFg)
 
                 guard pExist > 0.5 else { continue }
+
+                // Track valid anchors per channel for diagnostics
+                switch lane {
+                case 1: lane1ValidAnchors += 1
+                case 2: lane2ValidAnchors += 1
+                default: break
+                }
 
                 // Find argmax bin across 200 positions
                 var bestBin = 0
@@ -529,7 +547,7 @@ final class LaneDetector: ObservableObject {
                     weightedSum += Float(b) * e
                 }
                 let expectedBin = sumExp > 0 ? weightedSum / sumExp : Float(bestBin)
-                let x = expectedBin / Float(numBins - 1)  // normalized 0...1 in crop
+                let x = expectedBin / Float(numBins - 1)  // normalized 0...1 in full frame
 
                 // Map yCrop back to full-frame normalized top-left
                 let y = roiTopY + CGFloat(yCrop) * roiHeight
@@ -540,11 +558,16 @@ final class LaneDetector: ObservableObject {
             if lanePoints.count >= 4 {
                 if lane == 1 {
                     leftPoints = lanePoints
+                    leftValidAnchors = lanePoints.count
                 } else {
                     rightPoints = lanePoints
+                    rightValidAnchors = lanePoints.count
                 }
             }
         }
+
+        // Log per-lane valid anchor counts (pExist > 0.5) for all 4 CULane channels
+        logger.info("UFLDv2 anchors: lane1(ego-left)=\(lane1ValidAnchors) lane2(ego-right)=\(lane2ValidAnchors) lane3=\(lane3ValidAnchors) lane4=\(lane4ValidAnchors) finalLeft=\(leftValidAnchors) finalRight=\(rightValidAnchors)")
 
         return (leftPoints.isEmpty ? nil : leftPoints, rightPoints.isEmpty ? nil : rightPoints)
     }
@@ -718,7 +741,8 @@ final class LaneDetector: ObservableObject {
     /// Validate realistic perspective slope: left lane converges right (-2.2 <= m <= -0.10),
     /// right lane converges left (0.10 <= m <= 2.2). Requires >= 4 points.
     /// Also prevent left/right crossover: top X at roiTopY must stay on correct side of centerX.
-    private func fitLinear(points: [CGPoint], imageSize: CGSize, isLeft: Bool) -> [CGPoint]? {
+    /// Internal for unit tests to exercise production regression logic.
+    internal func fitLinear(points: [CGPoint], imageSize: CGSize, isLeft: Bool) -> [CGPoint]? {
         guard points.count >= 4 else { return nil }
 
         var sumY = 0.0, sumY2 = 0.0

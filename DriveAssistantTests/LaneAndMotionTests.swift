@@ -226,54 +226,70 @@ final class LaneAndMotionTests: XCTestCase {
 
     func testLinearRegression_SlopeValidation_LeftLane() {
         let detector = LaneDetector()
+        let imageSize = CGSize(width: 1280, height: 720)
 
-        // Left lane: slope should be negative (-1.8 to -0.15)
-        let leftPoints = [CGPoint(x: 0.2, y: 0.9), CGPoint(x: 0.3, y: 0.7), CGPoint(x: 0.4, y: 0.5)]
-        let (m, c) = detector.fitLinear(points: leftPoints)
-        XCTAssertTrue(m <= -0.15 && m >= -1.8, "Left lane slope \(m) should be in [-1.8, -0.15]")
+        // Left lane: slope should be negative (-2.2 to -0.10) using production fitLinear
+        // ROI: bottomY=0.95 spans [0.30, 0.74], topY=0.38 spans [0.45, 0.59], centerX=0.52
+        // Left lane goes from bottom left (0.30) to top left (0.45)
+        let leftPoints = [CGPoint(x: 0.30, y: 0.95), CGPoint(x: 0.34, y: 0.7), CGPoint(x: 0.38, y: 0.5), CGPoint(x: 0.42, y: 0.38)]
+        let fittedLeft = detector.fitLinear(points: leftPoints, imageSize: imageSize, isLeft: true)
+        XCTAssertNotNil(fittedLeft, "Left lane with valid negative slope should produce fitted points")
+        if let fitted = fittedLeft {
+            // Verify slope is negative by checking x decreases as y decreases
+            let topX = fitted.first?.x ?? 0
+            let bottomX = fitted.last?.x ?? 1
+            XCTAssertLessThan(topX, bottomX, "Left lane top x should be < bottom x (converges right)")
+        }
 
-        // Too steep (invalid) - slope < -1.8 (e.g., x changes 0.5 while y changes 0.01 -> slope ~ -50)
-        let steepPoints = [CGPoint(x: 0.01, y: 0.9), CGPoint(x: 0.51, y: 0.89)]
-        let (m2, _) = detector.fitLinear(points: steepPoints)
-        XCTAssertFalse(m2 <= -0.15 && m2 >= -1.8, "Slope \(m2) too steep should be invalid (steepPoints gives slope ~ -50)")
+        // Too steep (invalid) - slope < -2.2 (e.g., x changes rapidly while y barely changes)
+        let steepPoints = [CGPoint(x: 0.01, y: 0.9), CGPoint(x: 0.51, y: 0.89), CGPoint(x: 0.52, y: 0.88), CGPoint(x: 0.53, y: 0.87)]
+        let steepFitted = detector.fitLinear(points: steepPoints, imageSize: imageSize, isLeft: true)
+        XCTAssertNil(steepFitted, "Slope too steep (< -2.2) should be invalid")
     }
 
     func testLinearRegression_SlopeValidation_RightLane() {
         let detector = LaneDetector()
+        let imageSize = CGSize(width: 1280, height: 720)
 
-        // Right lane: slope should be positive (0.15 to 1.8)
-        let rightPoints = [CGPoint(x: 0.8, y: 0.9), CGPoint(x: 0.7, y: 0.7), CGPoint(x: 0.6, y: 0.5)]
-        let (m, c) = detector.fitLinear(points: rightPoints)
-        XCTAssertTrue(m >= 0.15 && m <= 1.8, "Right lane slope \(m) should be in [0.15, 1.8]")
+        // Right lane: slope should be positive (0.10 to 2.2) using production fitLinear
+        // ROI: bottomY=0.95 spans [0.30, 0.74], topY=0.38 spans [0.45, 0.59], centerX=0.52
+        // Right lane goes from bottom right (0.74) to top right (0.59)
+        let rightPoints = [CGPoint(x: 0.74, y: 0.95), CGPoint(x: 0.70, y: 0.7), CGPoint(x: 0.66, y: 0.5), CGPoint(x: 0.62, y: 0.38)]
+        let fittedRight = detector.fitLinear(points: rightPoints, imageSize: imageSize, isLeft: false)
+        XCTAssertNotNil(fittedRight, "Right lane with valid positive slope should produce fitted points")
+        if let fitted = fittedRight {
+            // Verify slope is positive by checking x increases as y decreases
+            let topX = fitted.first?.x ?? 0
+            let bottomX = fitted.last?.x ?? 1
+            XCTAssertGreaterThan(topX, bottomX, "Right lane top x should be > bottom x (converges left)")
+        }
     }
 
     func testCrossoverGuard_RejectsCrossingLines() {
         let detector = LaneDetector()
+        let imageSize = CGSize(width: 1280, height: 720)
 
-        // Left lane with valid negative slope
-        let leftPoints = [CGPoint(x: 0.3, y: 0.9), CGPoint(x: 0.4, y: 0.5)]
-        let leftValid = detector.validateLane(leftPoints, isLeft: true)
-        XCTAssertTrue(leftValid, "Left lane with valid negative slope should pass")
+        // Left lane with valid negative slope (converges right): bottom 0.30 -> top 0.45
+        let leftPoints = [CGPoint(x: 0.30, y: 0.95), CGPoint(x: 0.34, y: 0.7), CGPoint(x: 0.38, y: 0.5), CGPoint(x: 0.42, y: 0.38)]
+        let leftFitted = detector.fitLinear(points: leftPoints, imageSize: imageSize, isLeft: true)
+        XCTAssertNotNil(leftFitted, "Left lane with valid negative slope should pass")
 
-        // Right lane with valid positive slope
-        let rightPoints = [CGPoint(x: 0.7, y: 0.9), CGPoint(x: 0.6, y: 0.5)]
-        let rightValid = detector.validateLane(rightPoints, isLeft: false)
-        XCTAssertTrue(rightValid, "Right lane with valid positive slope should pass")
+        // Right lane with valid positive slope (converges left): bottom 0.74 -> top 0.59
+        let rightPoints = [CGPoint(x: 0.74, y: 0.95), CGPoint(x: 0.70, y: 0.7), CGPoint(x: 0.66, y: 0.5), CGPoint(x: 0.62, y: 0.38)]
+        let rightFitted = detector.fitLinear(points: rightPoints, imageSize: imageSize, isLeft: false)
+        XCTAssertNotNil(rightFitted, "Right lane with valid positive slope should pass")
 
-        // Invalid left lane (positive slope)
-        let invalidLeftPoints = [CGPoint(x: 0.3, y: 0.9), CGPoint(x: 0.4, y: 0.5)]
-        let invalidLeftValid = detector.validateLane(invalidLeftPoints, isLeft: true)
-        // This would need negative slope for left, but points give positive
-        // Actually x=0.3,y=0.9 to x=0.4,y=0.5 gives negative slope
-        // Let's use points that give positive slope for left lane
-        let invalidLeftPoints2 = [CGPoint(x: 0.3, y: 0.5), CGPoint(x: 0.4, y: 0.9)]
-        let invalidLeftValid2 = detector.validateLane(invalidLeftPoints2, isLeft: true)
-        XCTAssertFalse(invalidLeftValid2, "Left lane with positive slope should be invalid")
+        // Invalid left lane (positive slope - diverges right instead of converging)
+        // x increases as y decreases -> positive slope
+        let invalidLeftPoints = [CGPoint(x: 0.3, y: 0.95), CGPoint(x: 0.4, y: 0.7), CGPoint(x: 0.5, y: 0.5), CGPoint(x: 0.6, y: 0.38)]
+        let invalidLeftFitted = detector.fitLinear(points: invalidLeftPoints, imageSize: imageSize, isLeft: true)
+        XCTAssertNil(invalidLeftFitted, "Left lane with positive slope should be invalid")
 
-        // Invalid right lane (negative slope)
-        let invalidRightPoints = [CGPoint(x: 0.7, y: 0.5), CGPoint(x: 0.6, y: 0.9)]
-        let invalidRightValid = detector.validateLane(invalidRightPoints, isLeft: false)
-        XCTAssertFalse(invalidRightValid, "Right lane with negative slope should be invalid")
+        // Invalid right lane (negative slope - diverges left instead of converging)
+        // x decreases as y decreases -> negative slope
+        let invalidRightPoints = [CGPoint(x: 0.7, y: 0.95), CGPoint(x: 0.6, y: 0.7), CGPoint(x: 0.5, y: 0.5), CGPoint(x: 0.4, y: 0.38)]
+        let invalidRightFitted = detector.fitLinear(points: invalidRightPoints, imageSize: imageSize, isLeft: false)
+        XCTAssertNil(invalidRightFitted, "Right lane with negative slope should be invalid")
     }
 }
 
@@ -343,28 +359,6 @@ extension LaneDetector {
         let overlapWidth = max(0, overlapRight - overlapLeft)
 
         return overlapWidth / boxWidth >= 0.40
-    }
-
-    func fitLinear(points: [CGPoint]) -> (CGFloat, CGFloat) {
-        guard points.count >= 2 else { return (0, 0) }
-        let n = CGFloat(points.count)
-        let sumX = points.reduce(0) { $0 + $1.x }
-        let sumY = points.reduce(0) { $0 + $1.y }
-        let sumXY = points.reduce(0) { $0 + $1.x * $1.y }
-        let sumYY = points.reduce(0) { $0 + $1.y * $1.y }
-
-        let m = (n * sumXY - sumX * sumY) / (n * sumYY - sumY * sumY)
-        let c = (sumX - m * sumY) / n
-        return (m, c)
-    }
-
-    func validateLane(_ points: [CGPoint], isLeft: Bool) -> Bool {
-        let (m, _) = fitLinear(points: points)
-        if isLeft {
-            return m >= -1.8 && m <= -0.15
-        } else {
-            return m >= 0.15 && m <= 1.8
-        }
     }
 }
 
