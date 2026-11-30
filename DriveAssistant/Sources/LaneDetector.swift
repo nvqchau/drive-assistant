@@ -364,15 +364,13 @@ final class LaneDetector: ObservableObject {
     private func runUFLDv2Inference(pixelBuffer: CVPixelBuffer, imageSize: CGSize) -> (left: [CGPoint]?, right: [CGPoint]?)? {
         guard let model = ufldv2Model, let visionModel = ufldv2VisionModel else { return nil }
 
-        // Crop to lower road ROI (roiTopY=0.38, roiBottomY=0.95) - same as fallback pipeline.
-        // CULane-trained UFLDv2 expects 320x1600 input; cropping to road ROI then using .scaleFill
-        // preserves the road region's perspective that the model was trained on.
+        // CULane crop_ratio=0.6: bottom 60% of frame (top-down y=0.40...1.0)
+        // CIImage uses bottom-left origin, so bottom 60% = y=0 to y=height*0.60
         let ciImage = CIImage(cvPixelBuffer: pixelBuffer)
-        let cropRect = calculateROICropRect(imageExtent: ciImage.extent)
-        let croppedImage = ciImage.cropped(to: cropRect)
-
-        // Translate cropped image back to origin (0,0) so UFLDv2 evaluates exact road strip
-        let normalizedCrop = croppedImage.transformed(by: CGAffineTransform(translationX: -cropRect.origin.x, y: -cropRect.origin.y))
+        let imageExtent = ciImage.extent
+        let cropRect = CGRect(x: 0, y: 0, width: imageExtent.width, height: imageExtent.height * 0.60)
+        let croppedRoad = ciImage.cropped(to: cropRect)
+        let normalizedCrop = croppedRoad.transformed(by: CGAffineTransform(translationX: -cropRect.origin.x, y: -cropRect.origin.y))
 
         var leftFit: [CGPoint]?
         var rightFit: [CGPoint]?
@@ -422,7 +420,7 @@ final class LaneDetector: ObservableObject {
         }
         request.imageCropAndScaleOption = .scaleFill
 
-        // Pass normalized crop (road ROI at origin) with .scaleFill to model's 320x1600 input
+        // Pass CULane road crop (bottom 60%) with .scaleFill to model's 320x1600 input
         let handler = VNImageRequestHandler(ciImage: normalizedCrop, orientation: .up, options: [:])
         do {
             try handler.perform([request])
@@ -457,34 +455,13 @@ final class LaneDetector: ObservableObject {
         let numBins = 200
         let numChannels = 4
 
-        // Strides for safe access (handles both Float16 and Float32)
-        let locStrides = locRow.strides.map { $0.intValue }
-        let existStrides = existRow.strides.map { $0.intValue }
-
-        // Handle both Float16 and Float32 data types
-        let locIsFloat16 = locRow.dataType == .float16
-        let existIsFloat16 = existRow.dataType == .float16
-
+        // Use MLMultiArray safe multidimensional subscripting to handle memory alignment/padding automatically
         func locAt(_ b: Int, _ r: Int, _ c: Int) -> Float {
-            let idx = b * locStrides[1] + r * locStrides[2] + c * locStrides[3]
-            if locIsFloat16 {
-                let ptr = locRow.dataPointer.assumingMemoryBound(to: Float16.self)
-                return Float(ptr[idx])
-            } else {
-                let ptr = locRow.dataPointer.assumingMemoryBound(to: Float.self)
-                return ptr[idx]
-            }
+            return locRow[[0, NSNumber(value: b), NSNumber(value: r), NSNumber(value: c)]].floatValue
         }
 
         func existAt(_ cls: Int, _ r: Int, _ c: Int) -> Float {
-            let idx = cls * existStrides[1] + r * existStrides[2] + c * existStrides[3]
-            if existIsFloat16 {
-                let ptr = existRow.dataPointer.assumingMemoryBound(to: Float16.self)
-                return Float(ptr[idx])
-            } else {
-                let ptr = existRow.dataPointer.assumingMemoryBound(to: Float.self)
-                return ptr[idx]
-            }
+            return existRow[[0, NSNumber(value: cls), NSNumber(value: r), NSNumber(value: c)]].floatValue
         }
 
         // Collect lane candidates from ALL 4 channels
@@ -507,11 +484,9 @@ final class LaneDetector: ObservableObject {
             var sumX: CGFloat = 0
 
             for r in 0..<numRows {
-                // Map row to full-frame normalized y (top-left origin).
-                // Model input is cropped ROI (roiTopY=0.38 to roiBottomY=0.95).
-                // Row 0 -> roiTopY, Row 71 -> roiBottomY
-                let roiHeight = roiBottomY - roiTopY
-                let y = roiTopY + roiHeight * CGFloat(r) / CGFloat(numRows - 1)
+                // Map CULane row index to full-frame normalized top-left y.
+                // CULane crop_ratio=0.6: model sees bottom 60% (y=0.40...1.0 in top-down)
+                let y = 0.40 + 0.60 * CGFloat(r) / CGFloat(numRows - 1)
 
                 // Existence probability (softmax over 2 classes: bg=0, fg=1)
                 let bgLogit = existAt(0, r, channel)
@@ -520,7 +495,8 @@ final class LaneDetector: ObservableObject {
                 let expFg = exp(fgLogit)
                 let pExist = expFg / (expBg + expFg)
 
-                guard pExist > 0.5 else { continue }
+                // CULane official evaluation uses 0.3–0.4 threshold
+                guard pExist > 0.35 else { continue }
 
                 validAnchors += 1
 
@@ -535,6 +511,9 @@ final class LaneDetector: ObservableObject {
                     }
                 }
 
+                // Guard against degenerate zero-lane predictions (all logits ~0)
+                guard bestVal > -10.0 else { continue }
+
                 // Local softmax expectation over [k-1, k, k+1]
                 let startBin = max(0, bestBin - 1)
                 let endBin = min(numBins - 1, bestBin + 1)
@@ -548,8 +527,8 @@ final class LaneDetector: ObservableObject {
                 }
                 let expectedBin = sumExp > 0 ? weightedSum / sumExp : Float(bestBin)
 
-                // Normalized x in full frame [0, 1] (top-left origin)
-                let x = CGFloat(expectedBin) / CGFloat(numBins - 1)
+                // Normalized x in full frame [0, 1] (top-left origin), clamp to valid lane bounds
+                let x = min(max(CGFloat(expectedBin) / CGFloat(numBins - 1), 0.02), 0.98)
 
                 channelPoints.append(CGPoint(x: x, y: y))
                 sumX += x
@@ -1010,25 +989,30 @@ final class LaneDetector: ObservableObject {
     
     private func interpolateLaneAtY(_ points: [CGPoint], targetY: CGFloat) -> CGFloat? {
         guard points.count >= 2 else { return nil }
-        
+
         for i in 1..<points.count {
             let p1 = points[i-1]
             let p2 = points[i]
-            
+
             if (p1.y <= targetY && p2.y >= targetY) || (p1.y >= targetY && p2.y <= targetY) {
                 let t = (targetY - p1.y) / (p2.y - p1.y)
-                return p1.x + (p2.x - p1.x) * t
+                let x = p1.x + (p2.x - p1.x) * t
+                return min(max(x, 0.02), 0.98)
             }
         }
-        
+
         if targetY > points.last!.y {
             let p1 = points[points.count-2]
             let p2 = points.last!
             let t = (targetY - p1.y) / (p2.y - p1.y)
-            return p1.x + (p2.x - p1.x) * t
+            let x = p1.x + (p2.x - p1.x) * t
+            return min(max(x, 0.02), 0.98)
         }
-        
-        return points.first?.x
+
+        if let firstX = points.first?.x {
+            return min(max(firstX, 0.02), 0.98)
+        }
+        return nil
     }
 
     // MARK: - Single-Line Lane Synthesis
