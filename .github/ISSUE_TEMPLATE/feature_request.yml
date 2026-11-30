@@ -1,0 +1,47 @@
+name: "Feature Request / Backlog Item"
+description: "Propose an atomic single-responsibility feature with an AI-actionable technical specification"
+title: "feat(scope): "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: Clear one-paragraph description of the feature.
+      placeholder: "Add a video replay frame pipeline in CameraManager so recorded dashcam videos can be fed into the dual-model AI inference loop..."
+    validations:
+      required: true
+  - type: textarea
+    id: motivation
+    attributes:
+      label: Problem / Motivation
+      description: Why this improves driver safety, UX, or testing in Vietnam.
+      placeholder: "Field testing ADAS models on real roads is time-consuming and costly. Replaying recorded Vietnamese dashcam footage through the exact same CVPixelBuffer inference pipeline allows deterministic desk testing..."
+    validations:
+      required: true
+  - type: textarea
+    id: spec
+    attributes:
+      label: Technical Specification (Claude Code Action Plan)
+      description: Numbered file-level implementation steps (Sources/ and Tests/).
+      placeholder: |
+        1. **State & Player Properties (`CameraManager.swift`):**
+           - Add `@Published var isReplayingVideo: Bool = false`, `var replayPlayer: AVPlayer?`, `private var videoOutput: AVPlayerItemVideoOutput?`, and a 15 FPS `Timer` / `CADisplayLink`.
+        2. **Start Replay (`startVideoReplay(url: URL)`):**
+           - Stop the live `AVCaptureSession` (`stop()`), set `isReplayingVideo = true`, initialize `AVPlayerItem` with `AVPlayerItemVideoOutput(pixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])`, and loop playback cleanly at `AVPlayerItemDidPlayToEndTime`.
+           - At 15 FPS, extract the current `CVPixelBuffer` via `copyPixelBuffer(forItemTime:itemTimeForDisplay:)`, update `cameraFrameSize` and `latestFramePixelBuffer`, and invoke the exact same inference path (`laneDetector?.processFrame` + `VNCoreMLRequest` + `handle(request:pixelBuffer:)`).
+        3. **Stop Replay (`stopVideoReplay()`):**
+           - Invalidate timer/observers, pause and nil out `replayPlayer` and `videoOutput`, reset `isReplayingVideo = false`, and resume live camera capture (`start()`).
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance Criteria
+      description: Checkable - [ ] criteria including unit tests.
+      placeholder: |
+        - [ ] Calling `startVideoReplay(url:)` pauses live capture and processes video frames at 15 FPS through both CoreML models.
+        - [ ] Calling `stopVideoReplay()` releases player resources and restores live rear-camera capture cleanly.
+        - [ ] Unit test verifies `isReplayingVideo` state transitions and safe cleanup.
+    validations:
+      required: true

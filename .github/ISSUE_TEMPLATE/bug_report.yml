@@ -1,0 +1,49 @@
+name: "Field Test Bug Report"
+description: "Report an ADAS detection, TT38 speed limit, LDWS, or HUD issue observed during testing"
+title: "fix(scope): "
+labels: ["bug"]
+body:
+  - type: input
+    id: environment
+    attributes:
+      label: Device & Conditions
+      description: e.g., iPhone 12 Pro Max, iOS 18, Daytime / Night Rain, Hue
+      placeholder: "iPhone 12 Pro Max, iOS 18, Night Rain, Hue"
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected Behavior
+      description: What should happen?
+      placeholder: "Speed limit sign 60 should be recognized and announced via TTS within 2s of appearing on screen."
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual Behavior
+      description: What actually happens?
+      placeholder: "Speed limit sign 60 is not detected; no TTS announcement. HUD shows '-- km/h' until next frame."
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics Log Snippet / HUD Screenshot Notes
+      description: Paste relevant DriveAssistant-Export-*.json events (tsr_yolo_detect, ldws_debug, road_metadata_updated, etc.).
+      placeholder: |
+        {
+          "tsr_yolo_detect": {
+            "classes": ["speed_limit_60"],
+            "confidences": [0.92],
+            "bboxes": [[...]]
+          },
+          "ldws_debug": {
+            "left_lane_offset": 0.15,
+            "right_lane_offset": -0.12,
+            "departure": false
+          }
+        }
+    validations:
+      required: false
