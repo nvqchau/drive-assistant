@@ -596,4 +596,78 @@ extension LaneAndMotionTests {
             XCTAssertFalse(isInsideOutside, "Vehicle at midX=0.48 should be outside right-curving lane (left edge ~0.52)")
         }
     }
+
+    /// Verify CameraManager.filterVehiclesByLane integrates with LaneDetector dynamic lanes
+    /// and seamlessly falls back to static ROI when dynamic lanes are inactive.
+    func testCameraManagerDynamicLaneIntegration_CurvedRoadAndStaticFallback() {
+        let detector = LaneDetector()
+        let cameraManager = CameraManager()
+        cameraManager.laneDetector = detector  // Inject lane detector for dynamic lane filtering
+        let imageSize = CGSize(width: 1280, height: 720)
+
+        // --- Test 1: Dynamic lanes ACTIVE (right-curving lane x ∈ [0.55, 0.85] at y=0.75) ---
+        // Left edge relatively straight, right edge curves right
+        let leftPoints = [
+            CGPoint(x: 0.45, y: 0.38),
+            CGPoint(x: 0.48, y: 0.55),
+            CGPoint(x: 0.51, y: 0.70),
+            CGPoint(x: 0.54, y: 0.80),
+            CGPoint(x: 0.55, y: 0.95),
+        ]
+        let rightPoints = [
+            CGPoint(x: 0.59, y: 0.38),
+            CGPoint(x: 0.66, y: 0.55),
+            CGPoint(x: 0.75, y: 0.70),
+            CGPoint(x: 0.80, y: 0.80),
+            CGPoint(x: 0.85, y: 0.95),
+        ]
+
+        detector.setTestLaneState(leftPoints: leftPoints, rightPoints: rightPoints)
+
+        // Give main actor time to publish the state
+        let expectation = XCTestExpectation(description: "Lane state published")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+            expectation.fulfill()
+        }
+        wait(for: [expectation], timeout: 1.0)
+
+        // CameraManager expects Vision coordinates (y=0 at bottom), converts internally: bottomYFromTop = 1.0 - box.minY
+        // For yFromTop=0.75, need box.minY = 0.25. Box height=0.2, so box = (x, 0.25, 0.1, 0.2)
+        let vehicleInside = CGRect(x: 0.63, y: 0.25, width: 0.1, height: 0.2) // midX=0.68, bottomYFromTop=0.75
+        let vehicleOutside = CGRect(x: 0.43, y: 0.25, width: 0.1, height: 0.2) // midX=0.48, bottomYFromTop=0.75
+
+        let candidates = [(vehicleInside, Float(0.9), "car"), (vehicleOutside, Float(0.8), "car")]
+
+        let result = cameraManager.filterVehiclesByLane(candidates, laneOffset: 0.02, frameSize: imageSize)
+
+        // With dynamic lanes active: vehicle at 0.68 should be IN, vehicle at 0.48 should be OUT
+        XCTAssertEqual(result.inROI.count, 1, "Exactly one vehicle should be in dynamic lane ROI")
+        XCTAssertEqual(result.outOfROI.count, 1, "Exactly one vehicle should be out of dynamic lane ROI")
+        XCTAssertEqual(Double(result.inROI.first?.0.midX ?? 0), 0.68, accuracy: 0.01, "Vehicle at midX=0.68 should be inROI (inside right-curving lane)")
+        XCTAssertEqual(Double(result.outOfROI.first?.0.midX ?? 0), 0.48, accuracy: 0.01, "Vehicle at midX=0.48 should be outOfROI (left of left edge)")
+
+        // --- Test 2: Dynamic lanes INACTIVE (confidence = 0) -> Static ROI fallback ---
+        detector.stop()  // Reset confidences to 0
+
+        let expectation2 = XCTestExpectation(description: "Lane state reset")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+            expectation2.fulfill()
+        }
+        wait(for: [expectation2], timeout: 1.0)
+
+        // Static ROI at y=0.75: centerX=0.52, width≈0.335 -> spans [0.353, 0.687]
+        // Vehicle at midX=0.52 (box 0.47-0.57) -> centerInside = true, IN
+        // Vehicle at midX=0.75 (box 0.70-0.80) -> centerInside = false, overlap = 0 (0.70 > 0.687), OUT
+        let vehicleCenter = CGRect(x: 0.47, y: 0.25, width: 0.1, height: 0.2) // midX=0.52
+        let vehicleOutsideStatic = CGRect(x: 0.70, y: 0.25, width: 0.1, height: 0.2) // midX=0.75
+
+        let candidates2 = [(vehicleCenter, Float(0.9), "car"), (vehicleOutsideStatic, Float(0.8), "car")]
+        let result2 = cameraManager.filterVehiclesByLane(candidates2, laneOffset: 0.02, frameSize: imageSize)
+
+        // With static ROI fallback: vehicle at 0.52 IN, vehicle at 0.75 OUT
+        XCTAssertEqual(result2.inROI.count, 1, "Exactly one vehicle should be in static ROI")
+        XCTAssertEqual(result2.outOfROI.count, 1, "Exactly one vehicle should be out of static ROI")
+        XCTAssertEqual(Double(result2.inROI.first?.0.midX ?? 0), 0.52, accuracy: 0.01, "Vehicle at midX=0.52 should be inROI (static ROI center)")
+        XCTAssertEqual(Double(result2.outOfROI.first?.0.midX ?? 0), 0.75, accuracy: 0.01, "Vehicle at midX=0.75 should be outOfROI (outside static ROI right edge)")
+    }
 }

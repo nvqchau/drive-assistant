@@ -364,10 +364,9 @@ final class LaneDetector: ObservableObject {
     private func runUFLDv2Inference(pixelBuffer: CVPixelBuffer, imageSize: CGSize) -> (left: [CGPoint]?, right: [CGPoint]?)? {
         guard let model = ufldv2Model, let visionModel = ufldv2VisionModel else { return nil }
 
-        // Crop to lower road ROI (roiTopY=0.38, roiBottomY=0.95) - same as fallback pipeline
+        // Crop to lower road ROI (roiTopY=0.38, roiBottomY=0.95) - same as fallback pipeline.
         // CULane-trained UFLDv2 expects 320x1600 input; cropping to road ROI then using .scaleFill
-        // preserves the road region's aspect ratio better than full-frame .scaleFill.
-        // parseUFLDv2Outputs maps row indices to full-frame normalized y (0.42...1.0).
+        // preserves the road region's perspective that the model was trained on.
         let ciImage = CIImage(cvPixelBuffer: pixelBuffer)
         let cropRect = calculateROICropRect(imageExtent: ciImage.extent)
         let croppedImage = ciImage.cropped(to: cropRect)
@@ -449,13 +448,14 @@ final class LaneDetector: ObservableObject {
     }
 
     private func parseUFLDv2Outputs(locRow: MLMultiArray, existRow: MLMultiArray) -> (left: [CGPoint]?, right: [CGPoint]?) {
-        // loc_row: [1, 200, 72, 4] -> bin logits for 200 positions, 72 rows, 4 lanes
-        // exist_row: [1, 2, 72, 4] -> existence logits [bg, fg] for 72 rows, 4 lanes
-        // We care about ego-left (lane=1) and ego-right (lane=2)
+        // loc_row: [1, 200, 72, 4] -> bin logits for 200 positions, 72 rows, 4 CULane channels
+        // exist_row: [1, 2, 72, 4] -> existence logits [bg, fg] for 72 rows, 4 channels
+        // CULane format: 4 channels representing different lane lines
+        // We evaluate ALL 4 channels and select best ego-left/right based on anchor counts and x-position
 
         let numRows = 72
         let numBins = 200
-        let numLanes = 4
+        let numChannels = 4
 
         // Strides for safe access (handles both Float16 and Float32)
         let locStrides = locRow.strides.map { $0.intValue }
@@ -465,8 +465,8 @@ final class LaneDetector: ObservableObject {
         let locIsFloat16 = locRow.dataType == .float16
         let existIsFloat16 = existRow.dataType == .float16
 
-        func locAt(_ b: Int, _ r: Int, _ l: Int) -> Float {
-            let idx = b * locStrides[1] + r * locStrides[2] + l * locStrides[3]
+        func locAt(_ b: Int, _ r: Int, _ c: Int) -> Float {
+            let idx = b * locStrides[1] + r * locStrides[2] + c * locStrides[3]
             if locIsFloat16 {
                 let ptr = locRow.dataPointer.assumingMemoryBound(to: Float16.self)
                 return Float(ptr[idx])
@@ -476,8 +476,8 @@ final class LaneDetector: ObservableObject {
             }
         }
 
-        func existAt(_ c: Int, _ r: Int, _ l: Int) -> Float {
-            let idx = c * existStrides[1] + r * existStrides[2] + l * existStrides[3]
+        func existAt(_ cls: Int, _ r: Int, _ c: Int) -> Float {
+            let idx = cls * existStrides[1] + r * existStrides[2] + c * existStrides[3]
             if existIsFloat16 {
                 let ptr = existRow.dataPointer.assumingMemoryBound(to: Float16.self)
                 return Float(ptr[idx])
@@ -487,48 +487,48 @@ final class LaneDetector: ObservableObject {
             }
         }
 
-        // Process ego-left (lane=1) and ego-right (lane=2)
-        var leftPoints: [CGPoint] = []
-        var rightPoints: [CGPoint] = []
+        // Collect lane candidates from ALL 4 channels
+        struct LaneCandidate {
+            let points: [CGPoint]
+            let validAnchors: Int
+            let meanX: CGFloat
+            let bottomX: CGFloat
+            let channel: Int
+        }
 
-        let roiHeight = roiBottomY - roiTopY
+        var leftCandidates: [LaneCandidate] = []
+        var rightCandidates: [LaneCandidate] = []
+        var channelAnchorCounts = [Int: Int]()
 
-        // Diagnostic: track valid anchor counts per CULane channel
-        var leftValidAnchors = 0
-        var rightValidAnchors = 0
-        var lane1ValidAnchors = 0  // CULane channel 1 (ego-left)
-        var lane2ValidAnchors = 0  // CULane channel 2 (ego-right)
-        var lane3ValidAnchors = 0  // CULane channel 3
-        var lane4ValidAnchors = 0  // CULane channel 4
-
-        for lane in 1...2 {
-            var lanePoints: [CGPoint] = []
+        // Process all 4 CULane channels
+        for channel in 0..<numChannels {
+            var channelPoints: [CGPoint] = []
+            var validAnchors = 0
+            var sumX: CGFloat = 0
 
             for r in 0..<numRows {
-                // Full-frame normalized y: 0.42 at roiTopY, 1.0 at roiBottomY
-                let yCrop = 0.42 + (0.58 * Double(r) / Double(numRows - 1))
+                // Map row to full-frame normalized y (top-left origin).
+                // Model input is cropped ROI (roiTopY=0.38 to roiBottomY=0.95).
+                // Row 0 -> roiTopY, Row 71 -> roiBottomY
+                let roiHeight = roiBottomY - roiTopY
+                let y = roiTopY + roiHeight * CGFloat(r) / CGFloat(numRows - 1)
 
-                // Existence probability (softmax over 2 classes)
-                let bgLogit = existAt(0, r, lane)
-                let fgLogit = existAt(1, r, lane)
+                // Existence probability (softmax over 2 classes: bg=0, fg=1)
+                let bgLogit = existAt(0, r, channel)
+                let fgLogit = existAt(1, r, channel)
                 let expBg = exp(bgLogit)
                 let expFg = exp(fgLogit)
                 let pExist = expFg / (expBg + expFg)
 
                 guard pExist > 0.5 else { continue }
 
-                // Track valid anchors per channel for diagnostics
-                switch lane {
-                case 1: lane1ValidAnchors += 1
-                case 2: lane2ValidAnchors += 1
-                default: break
-                }
+                validAnchors += 1
 
                 // Find argmax bin across 200 positions
                 var bestBin = 0
                 var bestVal = -Float.infinity
                 for b in 0..<numBins {
-                    let val = locAt(b, r, lane)
+                    let val = locAt(b, r, channel)
                     if val > bestVal {
                         bestVal = val
                         bestBin = b
@@ -541,35 +541,46 @@ final class LaneDetector: ObservableObject {
                 var sumExp: Float = 0
                 var weightedSum: Float = 0
                 for b in startBin...endBin {
-                    let val = locAt(b, r, lane)
+                    let val = locAt(b, r, channel)
                     let e = exp(val)
                     sumExp += e
                     weightedSum += Float(b) * e
                 }
                 let expectedBin = sumExp > 0 ? weightedSum / sumExp : Float(bestBin)
-                let x = expectedBin / Float(numBins - 1)  // normalized 0...1 in full frame
 
-                // Map yCrop back to full-frame normalized top-left
-                let y = roiTopY + CGFloat(yCrop) * roiHeight
+                // Normalized x in full frame [0, 1] (top-left origin)
+                let x = CGFloat(expectedBin) / CGFloat(numBins - 1)
 
-                lanePoints.append(CGPoint(x: CGFloat(x), y: y))
+                channelPoints.append(CGPoint(x: x, y: y))
+                sumX += x
             }
 
-            if lanePoints.count >= 4 {
-                if lane == 1 {
-                    leftPoints = lanePoints
-                    leftValidAnchors = lanePoints.count
-                } else {
-                    rightPoints = lanePoints
-                    rightValidAnchors = lanePoints.count
-                }
+            channelAnchorCounts[channel] = validAnchors
+
+            // Require minimum 4 valid anchors for a candidate lane
+            guard validAnchors >= 4 else { continue }
+
+            let meanX = channelPoints.isEmpty ? 0 : sumX / CGFloat(channelPoints.count)
+            let bottomX = channelPoints.last?.x ?? 0
+
+            // Classify as ego-left or ego-right based on position
+            // Ego-left: meanX < 0.50 AND bottomX < 0.52 (left side of frame)
+            // Ego-right: meanX > 0.50 AND bottomX > 0.48 (right side of frame)
+            if meanX < 0.50 && bottomX < 0.52 {
+                leftCandidates.append(LaneCandidate(points: channelPoints, validAnchors: validAnchors, meanX: meanX, bottomX: bottomX, channel: channel))
+            } else if meanX > 0.50 && bottomX > 0.48 {
+                rightCandidates.append(LaneCandidate(points: channelPoints, validAnchors: validAnchors, meanX: meanX, bottomX: bottomX, channel: channel))
             }
         }
 
-        // Log per-lane valid anchor counts (pExist > 0.5) for all 4 CULane channels
-        logger.info("UFLDv2 anchors: lane1(ego-left)=\(lane1ValidAnchors) lane2(ego-right)=\(lane2ValidAnchors) lane3=\(lane3ValidAnchors) lane4=\(lane4ValidAnchors) finalLeft=\(leftValidAnchors) finalRight=\(rightValidAnchors)")
+        // Select best candidate per side: highest valid anchor count
+        let bestLeft = leftCandidates.max(by: { $0.validAnchors < $1.validAnchors })
+        let bestRight = rightCandidates.max(by: { $0.validAnchors < $1.validAnchors })
 
-        return (leftPoints.isEmpty ? nil : leftPoints, rightPoints.isEmpty ? nil : rightPoints)
+        // Log per-channel anchor counts for diagnostics
+        logger.info("UFLDv2 anchors: ch0=\(channelAnchorCounts[0] ?? 0) ch1=\(channelAnchorCounts[1] ?? 0) ch2=\(channelAnchorCounts[2] ?? 0) ch3=\(channelAnchorCounts[3] ?? 0) | leftCandidates=\(leftCandidates.count) rightCandidates=\(rightCandidates.count) | selectedLeft=\(bestLeft?.channel ?? -1)(\(bestLeft?.validAnchors ?? 0)) selectedRight=\(bestRight?.channel ?? -1)(\(bestRight?.validAnchors ?? 0))")
+
+        return (bestLeft?.points, bestRight?.points)
     }
 
     private func calculateROICropRect(imageExtent: CGRect) -> CGRect {

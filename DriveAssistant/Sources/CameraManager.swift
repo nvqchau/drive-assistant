@@ -660,71 +660,19 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         
         var inROI: [(CGRect, Float, String)] = []
         var outOfROI: [(CGRect, Float, String)] = []
-        
+
         // Ego-vehicle hood exclusion: discard wide detections touching bottom of frame
         let hoodFiltered = horizonFiltered.filter { observation in
             let box = observation.0
             let boxBottomYFromTop = 1.0 - box.minY
             return !(boxBottomYFromTop >= 0.88 && box.width > 0.55)
         }
-        
-        // Get dynamic lane edges from LaneDetector (normalized 0...1, top-left origin)
-        // Note: laneDetector processes frames at a lower rate, so check if it has recent data
-        let dynamicLaneEdgesAvailable = laneDetector?.leftLaneConfidence ?? 0 > 0.5 && laneDetector?.rightLaneConfidence ?? 0 > 0.5
 
-        for observation in hoodFiltered {
-            let box = observation.0
+        // Filter vehicles by lane membership (dynamic lanes or static ROI fallback)
+        let filtered = filterVehiclesByLane(hoodFiltered, laneOffset: laneOffset, frameSize: cameraFrameSize)
+        inROI = filtered.inROI
+        outOfROI = filtered.outOfROI
 
-            let bottomYFromTop = 1.0 - box.minY
-            var isInLane = false
-
-            let laneCenterX = 0.5 + laneOffset
-            let isLeftOfLaneCenter = box.midX < laneCenterX
-
-            if dynamicLaneEdgesAvailable,
-               let laneEdges = laneDetector?.getLaneEdgesAtY(bottomYFromTop, imageSize: cameraFrameSize) {
-                // Dynamic lane edges from detected road markings
-                let leftEdge = laneEdges.left
-                let rightEdge = laneEdges.right
-
-                // Check if box center is within lane edges OR 40% bottom edge overlap
-                let centerInside = box.midX >= leftEdge && box.midX <= rightEdge
-                let boxLeft = box.minX
-                let boxRight = box.maxX
-                let boxWidth = boxRight - boxLeft
-                if boxWidth > 0 {
-                    let overlapLeft = max(boxLeft, leftEdge)
-                    let overlapRight = min(boxRight, rightEdge)
-                    let overlapWidth = max(0, overlapRight - overlapLeft)
-                    let edgeOverlap = overlapWidth / boxWidth >= 0.40
-                    // Strict left-edge: if vehicle is left of lane center, require centerInside (no edgeOverlap)
-                    if isLeftOfLaneCenter {
-                        isInLane = centerInside
-                    } else {
-                        isInLane = centerInside || edgeOverlap
-                    }
-                }
-            } else {
-                // Fallback to static trapezoid ROI
-                let bottomCenterInside = Self.isInsideForwardLaneROI(x: box.midX, yFromTop: bottomYFromTop,
-                                                                      laneCenterOffsetX: laneOffset,
-                                                                      truncateTopY: nil)
-                let bottomEdgeOverlap = Self.hasSufficientBottomEdgeOverlap(box: box, laneCenterOffsetX: laneOffset, bottomYFromTop: bottomYFromTop)
-                // Strict left-edge: if vehicle is left of lane center, require bottomCenterInside (no edgeOverlap)
-                if isLeftOfLaneCenter {
-                    isInLane = bottomCenterInside
-                } else {
-                    isInLane = bottomCenterInside || bottomEdgeOverlap
-                }
-            }
-
-            if isInLane {
-                inROI.append(observation)
-            } else {
-                outOfROI.append(observation)
-            }
-        }
-        
         DispatchQueue.main.async {
             self.inROIVehicles = inROI
             self.outOfROIVehicles = outOfROI
@@ -935,29 +883,103 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         let bottomY: CGFloat = 0.95
         let topWidth: CGFloat = 0.14   // tightened for ego-lane centering
         let bottomWidth: CGFloat = 0.44 // narrowed to match ego-lane ROI
-        
+
         let boxBottomY = box.minY
         let yFromTop = bottomYFromTop
         guard yFromTop >= topY && yFromTop <= bottomY else { return false }
-        
+
         let progress = (yFromTop - topY) / (bottomY - topY)
         let centerX = 0.5 + laneCenterOffsetX
         let halfTopWidth = topWidth / 2
         let halfBottomWidth = bottomWidth / 2
-        
+
         let trapLeft = centerX - (halfTopWidth + (halfBottomWidth - halfTopWidth) * progress)
         let trapRight = centerX + (halfTopWidth + (halfBottomWidth - halfTopWidth) * progress)
-        
+
         let boxLeft = box.minX
         let boxRight = box.maxX
         let boxWidth = boxRight - boxLeft
         guard boxWidth > 0 else { return false }
-        
+
         let overlapLeft = max(boxLeft, trapLeft)
         let overlapRight = min(boxRight, trapRight)
         let overlapWidth = max(0, overlapRight - overlapLeft)
-        
+
         return overlapWidth / boxWidth >= 0.40
+    }
+
+    // MARK: - Vehicle Lane Filtering (Internal for Testing)
+
+    /// Filters vehicle candidates by lane membership using dynamic lane edges (when available) or static ROI fallback.
+    /// - Parameters:
+    ///   - candidates: Array of (boundingBox, confidence, label) tuples in normalized coordinates [0..1], top-left origin
+    ///   - laneOffset: Ego-lane center offset from frame center (0.5)
+    ///   - frameSize: Camera frame size for dynamic lane edge interpolation
+    /// - Returns: Tuple of (inROI, outOfROI) vehicle candidates
+    internal func filterVehiclesByLane(
+        _ candidates: [(CGRect, Float, String)],
+        laneOffset: Double,
+        frameSize: CGSize
+    ) -> (inROI: [(CGRect, Float, String)], outOfROI: [(CGRect, Float, String)]) {
+        var inROI: [(CGRect, Float, String)] = []
+        var outOfROI: [(CGRect, Float, String)] = []
+
+        // Get dynamic lane edges from LaneDetector (normalized 0...1, top-left origin)
+        let dynamicLaneEdgesAvailable = laneDetector?.leftLaneConfidence ?? 0 > 0.5 && laneDetector?.rightLaneConfidence ?? 0 > 0.5
+
+        for candidate in candidates {
+            let box = candidate.0
+            let bottomYFromTop = 1.0 - box.minY  // Convert from Vision bottom-origin to top-origin
+            var isInLane = false
+
+            let laneCenterX = 0.5 + laneOffset
+            let isLeftOfLaneCenter = box.midX < laneCenterX
+
+            if dynamicLaneEdgesAvailable,
+               let laneEdges = laneDetector?.getLaneEdgesAtY(bottomYFromTop, imageSize: frameSize) {
+                // Dynamic lane edges from detected road markings
+                let leftEdge = laneEdges.left
+                let rightEdge = laneEdges.right
+
+                // Check if box center is within lane edges OR 40% bottom edge overlap
+                let centerInside = box.midX >= leftEdge && box.midX <= rightEdge
+                let boxLeft = box.minX
+                let boxRight = box.maxX
+                let boxWidth = boxRight - boxLeft
+                if boxWidth > 0 {
+                    let overlapLeft = max(boxLeft, leftEdge)
+                    let overlapRight = min(boxRight, rightEdge)
+                    let overlapWidth = max(0, overlapRight - overlapLeft)
+                    let edgeOverlap = overlapWidth / boxWidth >= 0.40
+                    // Strict left-edge: if vehicle is left of lane center, require centerInside (no edgeOverlap)
+                    if isLeftOfLaneCenter {
+                        isInLane = centerInside
+                    } else {
+                        isInLane = centerInside || edgeOverlap
+                    }
+                }
+            } else {
+                // Fallback to static trapezoid ROI
+                let bottomCenterInside = Self.isInsideForwardLaneROI(x: box.midX, yFromTop: bottomYFromTop,
+                                                                      laneCenterOffsetX: laneOffset,
+                                                                      truncateTopY: nil)
+                let bottomEdgeOverlap = Self.hasSufficientBottomEdgeOverlap(box: box, laneCenterOffsetX: laneOffset, bottomYFromTop: bottomYFromTop)
+                // Strict left-edge: if vehicle is left of lane center, require bottomCenterInside (no edgeOverlap)
+                if isLeftOfLaneCenter {
+                    isInLane = bottomCenterInside
+                } else {
+                    isInLane = bottomCenterInside || bottomEdgeOverlap
+                }
+            }
+
+            if isInLane {
+                inROI.append(candidate)
+            } else {
+                outOfROI.append(candidate)
+            }
+        }
+
+        return (inROI, outOfROI)
     }
 }
 
