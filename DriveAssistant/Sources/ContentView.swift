@@ -5,6 +5,76 @@ import Photos
 import SwiftUI
 import UIKit
 
+// MARK: - LaneCarpet Geometry Helper (Testable)
+
+/// Extracts the coordinate projection & clipping math from LaneCarpet for unit testing.
+/// Matches the aspect-fill transform used in `screenRect(forVisionBox:in:)` and `LaneCarpet.buildLanePaths`.
+internal struct LaneCarpetGeometry {
+    /// Projects a normalized point (0..1, top-left origin) from video space to screen space
+    /// using aspect-fill scaling identical to `screenRect(forVisionBox:in:)`.
+    /// - Parameters:
+    ///   - norm: Normalized point (x, y in 0..1, top-left origin)
+    ///   - canvasSize: Screen/view size in points
+    ///   - videoSize: Camera frame size in pixels (e.g., 1280x720)
+    /// - Returns: Screen-space point in canvas coordinate system (top-left origin)
+    internal static func projectNormalizedPoint(_ norm: CGPoint, canvasSize: CGSize, videoSize: CGSize) -> CGPoint {
+        let scale = max(canvasSize.width / videoSize.width, canvasSize.height / videoSize.height)
+        let scaledVideoSize = CGSize(width: videoSize.width * scale, height: videoSize.height * scale)
+        let xOffset = (canvasSize.width - scaledVideoSize.width) / 2
+        let yOffset = (canvasSize.height - scaledVideoSize.height) / 2
+        let rawX = norm.x * videoSize.width
+        let rawY = norm.y * videoSize.height
+        return CGPoint(x: rawX * scale + xOffset, y: rawY * scale + yOffset)
+    }
+
+    /// Clips an array of points to y >= minY, interpolating the exact X at the clip boundary.
+    /// Preserves the rail's perspective angle at the lead vehicle's rear bumper.
+    /// - Parameters:
+    ///   - points: Array of screen-space points (top-left origin, y increases downward)
+    ///   - minY: Minimum Y value (screen-space); points above this are clipped
+    /// - Returns: Clipped array with interpolated crossing points at minY
+    internal static func clipPointsToY(_ points: [CGPoint], minY: CGFloat) -> [CGPoint] {
+        guard points.count >= 2 else { return points }
+        var result: [CGPoint] = []
+
+        for i in 0..<points.count - 1 {
+            let p1 = points[i]
+            let p2 = points[i + 1]
+            let y1 = p1.y
+            let y2 = p2.y
+
+            if y1 >= minY && y2 >= minY {
+                // Entire segment below — add p1 (avoid duplicate if already added)
+                if result.isEmpty || result.last != p1 {
+                    result.append(p1)
+                }
+            } else if y1 < minY && y2 >= minY {
+                // Crossing from above to below — add interpolated crossing
+                let t = (minY - y1) / (y2 - y1)
+                let x = p1.x + (p2.x - p1.x) * t
+                result.append(CGPoint(x: x, y: minY))
+            } else if y1 >= minY && y2 < minY {
+                // Crossing from below to above — add p1 and interpolated crossing
+                if result.isEmpty || result.last != p1 {
+                    result.append(p1)
+                }
+                let t = (minY - y1) / (y2 - y1)
+                let x = p1.x + (p2.x - p1.x) * t
+                result.append(CGPoint(x: x, y: minY))
+            }
+            // Both above — skip
+        }
+
+        // Add last point if below and not already added
+        if points.last!.y >= minY {
+            if result.isEmpty || result.last != points.last {
+                result.append(points.last!)
+            }
+        }
+        return result
+    }
+}
+
 // MARK: - Authentic Vietnam Advisory Sign Graphics
 private struct VietnamAdvisorySign: View {
     let advisoryKey: String
@@ -1089,30 +1159,41 @@ private struct LaneCarpet: View {
     private func clipPointsToY(_ points: [CGPoint], minY: CGFloat) -> [CGPoint] {
         guard points.count >= 2 else { return points }
         var result: [CGPoint] = []
+
         for i in 0..<points.count - 1 {
             let p1 = points[i]
             let p2 = points[i + 1]
             let y1 = p1.y
             let y2 = p2.y
-            
+
             if y1 >= minY && y2 >= minY {
-                // Both below clip line — keep p1 (p2 will be handled next iteration or as last)
-                if i == 0 { result.append(p1) }
+                // Entire segment below — add p1 (avoid duplicate if already added)
+                if result.isEmpty || result.last != p1 {
+                    result.append(p1)
+                }
             } else if y1 < minY && y2 >= minY {
-                // Crossing from above to below — add interpolated point at minY
+                // Crossing from above to below — add interpolated crossing
                 let t = (minY - y1) / (y2 - y1)
                 let x = p1.x + (p2.x - p1.x) * t
                 result.append(CGPoint(x: x, y: minY))
             } else if y1 >= minY && y2 < minY {
-                // Crossing from below to above — add p1 and interpolated point
-                if i == 0 { result.append(p1) }
+                // Crossing from below to above — add p1 and interpolated crossing
+                if result.isEmpty || result.last != p1 {
+                    result.append(p1)
+                }
                 let t = (minY - y1) / (y2 - y1)
                 let x = p1.x + (p2.x - p1.x) * t
                 result.append(CGPoint(x: x, y: minY))
             }
             // Both above — skip
         }
-        // Ensure last point if it's below clip line
+
+        // Add last point if below and not already added
+        if points.last!.y >= minY {
+            if result.isEmpty || result.last != points.last {
+                result.append(points.last!)
+            }
+        }
         if let last = points.last, last.y >= minY, result.last?.x != last.x || result.last?.y != last.y {
             result.append(last)
         }

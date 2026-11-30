@@ -314,24 +314,7 @@ extension LaneDetector {
     var roiTopY: CGFloat { return 0.38 }
     var roiBottomY: CGFloat { return 0.95 }
 
-    func isInsideForwardLaneROI(boundingBox: CGRect) -> Bool {
-        let centerX = boundingBox.midX
-        let yFromTop = 1.0 - boundingBox.midY  // Convert from bottom-origin to top-origin
-
-        let topY = roiTopY
-        let bottomY = roiBottomY
-        let centerXNormalized = 0.5 + roiCenterOffsetX  // 0.52
-        let halfTopWidth = roiTopWidth / 2
-        let halfBottomWidth = roiBottomWidth / 2
-
-        guard yFromTop >= topY && yFromTop <= bottomY else { return false }
-
-        let progress = (yFromTop - topY) / (bottomY - topY)
-        let left = centerXNormalized - (halfTopWidth + (halfBottomWidth - halfTopWidth) * progress)
-        let right = centerXNormalized + (halfTopWidth + (halfBottomWidth - halfTopWidth) * progress)
-
-        return centerX >= left && centerX <= right
-    }
+    // isInsideForwardLaneROI now uses production implementation with dynamic lane support
 
     func hasSufficientBottomEdgeOverlap(boundingBox: CGRect) -> Bool {
         let boxBottomY = boundingBox.maxY
@@ -461,5 +444,156 @@ extension LaneAndMotionTests {
         let synthesizedLeft = detector.synthesizeLeftLaneFromRight(rightPointsNearLeft)
         XCTAssertEqual(synthesizedLeft[0].x, 0.02, accuracy: 0.001, "Clamped at 0.02 min")
         XCTAssertEqual(synthesizedLeft[1].x, 0.02, accuracy: 0.001, "Clamped at 0.02 min")
+    }
+}
+
+// MARK: - LaneCarpet Geometry Tests
+
+extension LaneAndMotionTests {
+    /// Verify that projecting normalized lane points through `LaneCarpetGeometry.projectNormalizedPoint`
+    /// produces the exact same pixel coordinates as `screenRect(forVisionBox:in:)` aspect-fill scaling.
+    /// Test case: 1280x720 video onto 932x430 iPhone 12 Pro Max landscape screen.
+    /// scale = max(932/1280, 430/720) = max(0.728125, 0.597222) = 0.728125
+    /// scaledVideoSize = (1280*0.728125, 720*0.728125) = (932, 524.25)
+    /// xOffset = (932 - 932) / 2 = 0
+    /// yOffset = (430 - 524.25) / 2 = -47.125
+    func testLaneCarpetGeometry_AspectFillMatchesVideoScreenRect() {
+        let canvasSize = CGSize(width: 932, height: 430)  // iPhone 12 Pro Max landscape
+        let videoSize = CGSize(width: 1280, height: 720)
+
+        // Test several normalized points across the ROI
+        let testPoints: [CGPoint] = [
+            CGPoint(x: 0.45, y: 0.38),  // left top
+            CGPoint(x: 0.55, y: 0.38),  // right top
+            CGPoint(x: 0.30, y: 0.95),  // left bottom
+            CGPoint(x: 0.70, y: 0.95),  // right bottom
+            CGPoint(x: 0.52, y: 0.65),  // center mid
+        ]
+
+        for norm in testPoints {
+            let projected = LaneCarpetGeometry.projectNormalizedPoint(norm, canvasSize: canvasSize, videoSize: videoSize)
+
+            // Manually compute expected using the same formula as screenRect
+            let scale = max(canvasSize.width / videoSize.width, canvasSize.height / videoSize.height)
+            let scaledVideoSize = CGSize(width: videoSize.width * scale, height: videoSize.height * scale)
+            let xOffset = (canvasSize.width - scaledVideoSize.width) / 2
+            let yOffset = (canvasSize.height - scaledVideoSize.height) / 2
+            let expectedX = norm.x * videoSize.width * scale + xOffset
+            let expectedY = norm.y * videoSize.height * scale + yOffset
+
+            XCTAssertEqual(projected.x, expectedX, accuracy: 0.5, "Point \(norm) x mismatch")
+            XCTAssertEqual(projected.y, expectedY, accuracy: 0.5, "Point \(norm) y mismatch")
+        }
+
+        // Verify scale and offset constants
+        let scale = max(canvasSize.width / videoSize.width, canvasSize.height / videoSize.height)
+        XCTAssertEqual(scale, 0.728125, accuracy: 0.000001, "Scale should be 932/1280 = 0.728125")
+        let scaledVideoHeight = videoSize.height * scale
+        let yOffset = (canvasSize.height - scaledVideoHeight) / 2
+        XCTAssertEqual(yOffset, -47.125, accuracy: 0.001, "yOffset should be (430 - 524.25)/2 = -47.125")
+    }
+
+    /// Verify `clipPointsToY` truncates dynamic lane rails cleanly at `effectiveTopY = 260`
+    /// (interpolating the exact X crossing point) so the cyan carpet never draws over a lead vehicle's body.
+    func testLaneCarpetGeometry_ClipsAtLeadVehicleBumper() {
+        // Simulate left lane rail points in screen space (top-left origin, y increases downward)
+        // Points go from top (y=100) to bottom (y=430)
+        let leftPoints: [CGPoint] = [
+            CGPoint(x: 300, y: 100),  // top
+            CGPoint(x: 280, y: 200),
+            CGPoint(x: 260, y: 260),  // exactly at clip line
+            CGPoint(x: 240, y: 320),
+            CGPoint(x: 220, y: 430),  // bottom
+        ]
+
+        let effectiveTopY: CGFloat = 260
+        let clipped = LaneCarpetGeometry.clipPointsToY(leftPoints, minY: effectiveTopY)
+
+        // Should keep points at/below y=260 and interpolate at exactly y=260
+        XCTAssertEqual(clipped.count, 3, "Should have 3 points: interpolated at 260, 320, 430")
+
+        // First point should be interpolated at y=260 with correct X
+        // Segment from (280,200) to (260,260): t = (260-200)/(260-200) = 1.0 -> X = 280 + (260-280)*1 = 260
+        XCTAssertEqual(clipped[0].x, 260, accuracy: 0.5, "First clipped point X at crossing")
+        XCTAssertEqual(clipped[0].y, 260, accuracy: 0.001, "First clipped point Y exactly at minY")
+
+        // Second point should be original (260, 320) - wait, this is y=320 which is > 260
+        // Actually the segment (280,200)->(260,260) crosses at y=260, then (260,260)->(240,320) both below
+        // So clipped should be: interpolated(260,260), (240,320), (220,430)
+        XCTAssertEqual(clipped[1].x, 240, accuracy: 0.001, "Second point")
+        XCTAssertEqual(clipped[1].y, 320, accuracy: 0.001)
+        XCTAssertEqual(clipped[2].x, 220, accuracy: 0.001, "Third point")
+        XCTAssertEqual(clipped[2].y, 430, accuracy: 0.001)
+
+        // Test right lane (X increases downward)
+        let rightPoints: [CGPoint] = [
+            CGPoint(x: 600, y: 100),  // top
+            CGPoint(x: 620, y: 200),
+            CGPoint(x: 640, y: 260),
+            CGPoint(x: 660, y: 320),
+            CGPoint(x: 680, y: 430),
+        ]
+        let clippedRight = LaneCarpetGeometry.clipPointsToY(rightPoints, minY: effectiveTopY)
+        XCTAssertEqual(clippedRight.count, 3)
+        XCTAssertEqual(clippedRight[0].x, 640, accuracy: 0.5, "Right rail crossing X")
+        XCTAssertEqual(clippedRight[0].y, 260, accuracy: 0.001)
+    }
+
+    /// Verify `LaneDetector.getLaneEdgesAtY(0.75, imageSize: CGSize(width: 1280, height: 720))`
+    /// on a right-curving lane (x ∈ [0.55, 0.85]) includes a vehicle at midX = 0.68
+    /// and rejects a vehicle at midX = 0.48.
+    func testDynamicLaneEdges_CurvedLaneVehicleFiltering() {
+        let detector = LaneDetector()
+        let imageSize = CGSize(width: 1280, height: 720)
+
+        // Create a right-curving lane: right edge curves outward (x increases as y increases)
+        // Left edge relatively straight, right edge curves right
+        // At y=0.75 (mid-height), lane spans roughly [0.55, 0.85]
+        let leftPoints = [
+            CGPoint(x: 0.45, y: 0.38),
+            CGPoint(x: 0.48, y: 0.55),
+            CGPoint(x: 0.51, y: 0.70),
+            CGPoint(x: 0.54, y: 0.80),
+            CGPoint(x: 0.55, y: 0.95),
+        ]
+        let rightPoints = [
+            CGPoint(x: 0.59, y: 0.38),
+            CGPoint(x: 0.66, y: 0.55),
+            CGPoint(x: 0.75, y: 0.70),
+            CGPoint(x: 0.80, y: 0.80),
+            CGPoint(x: 0.85, y: 0.95),
+        ]
+
+        // Use internal test helper to set dynamic lane state (bypasses CoreML)
+        detector.setTestLaneState(leftPoints: leftPoints, rightPoints: rightPoints)
+
+        // Give main actor time to publish the state
+        let expectation = XCTestExpectation(description: "Lane state published")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+            expectation.fulfill()
+        }
+        wait(for: [expectation], timeout: 1.0)
+
+        // Get edges at y=0.75 (normalized, top-left origin)
+        let edges = detector.getLaneEdgesAtY(0.75, imageSize: imageSize)
+        XCTAssertNotNil(edges, "Should return edges for active lanes")
+
+        if let edges = edges {
+            // At y=0.75, left edge should be ~0.52, right edge ~0.77 (interpolated)
+            // Vehicle at midX=0.68 should be INSIDE (0.52 < 0.68 < 0.77)
+            // Vehicle at midX=0.48 should be OUTSIDE (0.48 < 0.52)
+            XCTAssertGreaterThan(edges.right, edges.left, "Right edge should be > left edge")
+            XCTAssertGreaterThanOrEqual(edges.right - edges.left, 0.15, "Lane width at y=0.75 should be >= 0.15")
+
+            // Test vehicle at midX=0.68 (inside curved lane)
+            let vehicleInside = CGRect(x: 0.63, y: 0.65, width: 0.1, height: 0.2) // midX=0.68
+            let isInsideInside = detector.isInsideForwardLaneROI(boundingBox: vehicleInside)
+            XCTAssertTrue(isInsideInside, "Vehicle at midX=0.68 should be inside right-curving lane (left~0.52, right~0.77)")
+
+            // Test vehicle at midX=0.48 (outside - left of left edge)
+            let vehicleOutside = CGRect(x: 0.43, y: 0.65, width: 0.1, height: 0.2) // midX=0.48
+            let isInsideOutside = detector.isInsideForwardLaneROI(boundingBox: vehicleOutside)
+            XCTAssertFalse(isInsideOutside, "Vehicle at midX=0.48 should be outside right-curving lane (left edge ~0.52)")
+        }
     }
 }

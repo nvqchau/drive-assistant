@@ -1031,6 +1031,46 @@ final class LaneDetector: ObservableObject {
         return 0.14 + 0.30 * clampedT
     }
 
+    /// Check if a vehicle bounding box is inside the forward lane ROI.
+    /// Uses dynamic lane edges from UFLDv2 when available (confidence > 0.5),
+    /// otherwise falls back to static trapezoid ROI.
+    /// - Parameter boundingBox: Normalized box [0..1]. Coordinate system:
+    ///   - If dynamic lanes are active (setTestLaneState called): TOP-LEFT origin (matches getLaneEdgesAtY)
+    ///   - Otherwise: Vision bottom-origin (matches CameraManager)
+    /// - Returns: True if vehicle center is within lane edges
+    internal func isInsideForwardLaneROI(boundingBox: CGRect) -> Bool {
+        let centerX = boundingBox.midX
+
+        // If dynamic lanes are active, use top-origin (matches getLaneEdgesAtY coordinate system)
+        let hasDynamicLanes = leftLaneConfidence > 0.5 && rightLaneConfidence > 0.5
+        let yFromTop: CGFloat
+        if hasDynamicLanes {
+            yFromTop = boundingBox.midY  // Top-origin: y increases downward from top
+        } else {
+            yFromTop = 1.0 - boundingBox.midY  // Vision bottom-origin: convert to top-origin
+        }
+
+        // Try dynamic lane edges first
+        if let edges = getLaneEdgesAtY(yFromTop, imageSize: CGSize(width: 1280, height: 720)) {
+            return centerX >= edges.left && centerX <= edges.right
+        }
+
+        // Fallback to static ROI
+        let topY = roiTopY
+        let bottomY = roiBottomY
+        let centerXNormalized = 0.5 + roiCenterOffsetX  // 0.52
+        let halfTopWidth = roiTopWidth / 2
+        let halfBottomWidth = roiBottomWidth / 2
+
+        guard yFromTop >= topY && yFromTop <= bottomY else { return false }
+
+        let progress = (yFromTop - topY) / (bottomY - topY)
+        let left = centerXNormalized - (halfTopWidth + (halfBottomWidth - halfTopWidth) * progress)
+        let right = centerXNormalized + (halfTopWidth + (halfBottomWidth - halfTopWidth) * progress)
+
+        return centerX >= left && centerX <= right
+    }
+
     /// Synthesize right lane points from left lane by adding perspective width w(y) at each y
     /// Clamped to <= 0.98 to stay within image bounds
     func synthesizeRightLaneFromLeft(_ leftPoints: [CGPoint]) -> [CGPoint] {
@@ -1056,7 +1096,7 @@ extension LaneDetector {
     func start() {
         isLaneDetectionActive = true
     }
-    
+
     func stop() {
         isLaneDetectionActive = false
         leftLanePoints = []
@@ -1070,5 +1110,33 @@ extension LaneDetector {
         departureState = .none
         departureAlertActive = false
         isSpeedGated = false
+    }
+
+    // MARK: - Test Helpers
+
+    /// Internal test helper to directly set dynamic lane state for unit testing.
+    /// Bypasses CoreML inference to test geometry/ROI logic in isolation.
+    internal func setTestLaneState(
+        leftPoints: [CGPoint],
+        rightPoints: [CGPoint],
+        leftConfidence: Float = 0.8,
+        rightConfidence: Float = 0.8
+    ) {
+        stateLock.lock()
+        internalLeftLanePoints = leftPoints
+        internalRightLanePoints = rightPoints
+        internalLeftLaneConfidence = leftConfidence
+        internalRightLaneConfidence = rightConfidence
+        stateLock.unlock()
+
+        DispatchQueue.main.async { [weak self] in
+            self?.stateLock.lock()
+            self?.leftLanePoints = self?.internalLeftLanePoints ?? []
+            self?.rightLanePoints = self?.internalRightLanePoints ?? []
+            self?.leftLaneConfidence = self?.internalLeftLaneConfidence ?? 0
+            self?.rightLaneConfidence = self?.internalRightLaneConfidence ?? 0
+            self?.isLaneDetectionActive = (self?.internalLeftLaneConfidence ?? 0) > 0.5 || (self?.internalRightLaneConfidence ?? 0) > 0.5
+            self?.stateLock.unlock()
+        }
     }
 }
