@@ -126,9 +126,12 @@
 ```text
 DriveAssistant/
 ├── DriveAssistant.xcodeproj
-├── vn_adas_unified_ios16.mlpackage/    # Unified 86-class CoreML model (vehicles + Vietnam signs, ~15 MB)
-├── ufldv2_lane_ios16.mlpackage/        # UFLDv2 lane detection (CULane crop_ratio=0.6, 4-bit palettized, ~98.5 MB)
 └── DriveAssistant/
+    ├── Resources/
+    │   ├── vn_adas_unified_ios16.mlpackage/    # Unified 86-class CoreML model (vehicles + Vietnam signs, ~15 MB)
+    │   └── ufldv2_lane_ios16.mlpackage/        # UFLDv2 lane detection (CULane crop_ratio=0.6, 4-bit palettized, ~98.5 MB)
+    ├── Assets.xcassets
+    ├── Info.plist
     ├── Assets.xcassets
     ├── Info.plist                      # Camera/location usage, landscape support, launch screen
     └── Sources/

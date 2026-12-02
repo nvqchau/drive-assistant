@@ -63,8 +63,8 @@
 		000000000000000000000029 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = DriveAssistant/Assets.xcassets; sourceTree = SOURCE_ROOT; };
 		00000000000000000000002B /* MotionManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveAssistant/Sources/MotionManager.swift; sourceTree = SOURCE_ROOT; };
 		000000000000000000000039 /* LaneDetector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveAssistant/Sources/LaneDetector.swift; sourceTree = SOURCE_ROOT; };
-		00000000000000000000004A /* vn_adas_unified_ios16.mlpackage */ = {isa = PBXFileReference; lastKnownFileType = wrapper.coreml; path = vn_adas_unified_ios16.mlpackage; sourceTree = SOURCE_ROOT; };
-		000000000000000000000060 /* ufldv2_lane_ios16.mlpackage */ = {isa = PBXFileReference; lastKnownFileType = wrapper.coreml; path = ufldv2_lane_ios16.mlpackage; sourceTree = SOURCE_ROOT; };
+		00000000000000000000004A /* vn_adas_unified_ios16.mlpackage */ = {isa = PBXFileReference; lastKnownFileType = wrapper.coreml; path = DriveAssistant/Resources/vn_adas_unified_ios16.mlpackage; sourceTree = SOURCE_ROOT; };
+		000000000000000000000060 /* ufldv2_lane_ios16.mlpackage */ = {isa = PBXFileReference; lastKnownFileType = wrapper.coreml; path = DriveAssistant/Resources/ufldv2_lane_ios16.mlpackage; sourceTree = SOURCE_ROOT; };
 		000000000000000000000056 /* DriveAssistantTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = DriveAssistantTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		000000000000000000000057 /* TT38AndTSRPrecedenceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveAssistantTests/TT38AndTSRPrecedenceTests.swift; sourceTree = SOURCE_ROOT; };
 		000000000000000000000058 /* RoadMetadataParsingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveAssistantTests/RoadMetadataParsingTests.swift; sourceTree = SOURCE_ROOT; };
