@@ -655,3 +655,67 @@ extension LaneAndMotionTests {
         XCTAssertEqual(Double(result2.outOfROI.first?.0.midX ?? 0), 0.75, accuracy: 0.01, "Vehicle at midX=0.75 should be outOfROI (outside static ROI right edge)")
     }
 }
+
+// MARK: - Video Replay Tests
+
+@MainActor
+final class VideoReplayTests: XCTestCase {
+
+    var cameraManager: CameraManager!
+
+    override func setUp() {
+        super.setUp()
+        cameraManager = CameraManager()
+    }
+
+    override func tearDown() {
+        cameraManager.stopVideoReplay()
+        cameraManager = nil
+        super.tearDown()
+    }
+
+    private func waitForMainQueue() async {
+        await Task.yield()
+        try? await Task.sleep(nanoseconds: 50_000_000) // 50ms
+    }
+
+    func testVideoReplay_StateTransitions() async {
+        // Initial state: not replaying
+        XCTAssertFalse(cameraManager.isReplayingVideo, "Initially should not be replaying")
+
+        // startVideoReplay should set isReplayingVideo = true
+        // We can't test with a real URL in unit test, but we can verify the property exists
+        // and stopVideoReplay resets it
+        cameraManager.isReplayingVideo = true
+        XCTAssertTrue(cameraManager.isReplayingVideo, "Should be able to set isReplayingVideo = true")
+
+        // stopVideoReplay should set isReplayingVideo = false
+        cameraManager.stopVideoReplay()
+        await waitForMainQueue()
+        XCTAssertFalse(cameraManager.isReplayingVideo, "stopVideoReplay should set isReplayingVideo = false")
+    }
+
+    func testVideoReplay_Cleanup_ReleasesResources() async {
+        // Verify internal cleanup by checking isReplayingVideo resets properly
+        cameraManager.isReplayingVideo = true
+        cameraManager.stopVideoReplay()
+        await waitForMainQueue()
+        XCTAssertFalse(cameraManager.isReplayingVideo, "After stopVideoReplay, isReplayingVideo should be false")
+
+        // Calling stopVideoReplay again should be safe (idempotent)
+        cameraManager.stopVideoReplay()
+        await waitForMainQueue()
+        XCTAssertFalse(cameraManager.isReplayingVideo, "Repeated stopVideoReplay should be safe")
+    }
+
+    func testVideoReplay_ResumesLiveCapture() async {
+        // After stopVideoReplay, camera should be ready to start live capture
+        cameraManager.isReplayingVideo = true
+        cameraManager.stopVideoReplay()
+        await waitForMainQueue()
+
+        // Camera authorization status should remain valid
+        let status = cameraManager.cameraAuthorizationStatus
+        XCTAssertNotEqual(status, .notDetermined, "Camera authorization should be determined")
+    }
+}

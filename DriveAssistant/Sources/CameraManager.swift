@@ -5,6 +5,7 @@ import ImageIO
 import os
 import Vision
 import UIKit
+import QuartzCore
 
 struct VehicleObservation: Identifiable {
     let id = UUID()
@@ -85,7 +86,17 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
     private var cachedVideoOrientation: AVCaptureVideoOrientation = .landscapeRight
     private var cachedVisionOrientation: CGImagePropertyOrientation = .up
     private let logger = Logger(subsystem: "vn.ai.driveassistant", category: "Camera")
-    
+
+    // Video Replay
+    @Published var isReplayingVideo: Bool = false
+    private var replayPlayer: AVPlayer?
+    private var replayPlayerItem: AVPlayerItem?
+    private var videoOutput: AVPlayerItemVideoOutput?
+    private var replayDisplayLink: CADisplayLink?
+    private var replayEndObserver: NSObjectProtocol?
+    private let replayTargetFPS: TimeInterval = 1.0 / 15.0
+    private var lastReplayFrameTime: TimeInterval = 0
+
     // Camera brightness sampling (every ~1.5s)
     private var lastBrightnessSampleTime: TimeInterval = 0
     private let brightnessSampleInterval: TimeInterval = 1.5
@@ -223,6 +234,9 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         }
         UIDevice.current.endGeneratingDeviceOrientationNotifications()
 
+        // Clean up replay resources
+        stopVideoReplayInternal()
+
         // Clean up retained pixel buffer - no need to manually release in modern Swift
         frameLock.lock()
         latestFramePixelBuffer = nil
@@ -297,6 +311,130 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         DispatchQueue.main.async {
             self.hasValidCameraBrightness = false
             self.isLowLightScene = false
+        }
+    }
+
+    // MARK: - Video Replay Pipeline
+
+    func startVideoReplay(url: URL) {
+        logger.info("Starting video replay: \(url.lastPathComponent, privacy: .public)")
+        stop()
+        stopVideoReplayInternal()
+
+        DispatchQueue.main.async {
+            self.isReplayingVideo = true
+        }
+
+        let asset = AVAsset(url: url)
+        let playerItem = AVPlayerItem(asset: asset)
+        self.replayPlayerItem = playerItem
+
+        let pixelBufferAttributes: [String: Any] = [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
+        ]
+        let output = AVPlayerItemVideoOutput(pixelBufferAttributes: pixelBufferAttributes)
+        playerItem.add(output)
+        self.videoOutput = output
+
+        let player = AVPlayer(playerItem: playerItem)
+        self.replayPlayer = player
+
+        self.replayEndObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemDidPlayToEndTime,
+            object: playerItem,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self, self.isReplayingVideo else { return }
+            self.logger.info("Video replay reached end, looping")
+            self.replayPlayer?.seek(to: .zero)
+            self.replayPlayer?.play()
+        }
+
+        self.lastReplayFrameTime = CACurrentMediaTime()
+        self.replayDisplayLink = CADisplayLink(target: self, selector: #selector(processReplayFrame))
+        self.replayDisplayLink?.preferredFrameRateRange = CAFrameRateRange(minimum: 15, maximum: 15, preferred: 15)
+        self.replayDisplayLink?.add(to: .main, forMode: .common)
+
+        player.play()
+        self.logger.info("Video replay started at 15 FPS")
+    }
+
+    func stopVideoReplay() {
+        logger.info("Stopping video replay")
+        stopVideoReplayInternal()
+        DispatchQueue.main.async {
+            self.isReplayingVideo = false
+        }
+        start()
+    }
+
+    private func stopVideoReplayInternal() {
+        replayDisplayLink?.invalidate()
+        replayDisplayLink = nil
+
+        if let observer = replayEndObserver {
+            NotificationCenter.default.removeObserver(observer)
+            replayEndObserver = nil
+        }
+
+        replayPlayer?.pause()
+        replayPlayer = nil
+        replayPlayerItem = nil
+        videoOutput = nil
+
+        frameLock.lock()
+        latestFramePixelBuffer = nil
+        frameLock.unlock()
+    }
+
+    @objc private func processReplayFrame() {
+        let now = CACurrentMediaTime()
+        guard now - lastReplayFrameTime >= replayTargetFPS,
+              let videoOutput,
+              let playerItem = replayPlayerItem,
+              playerItem.status == .readyToPlay else { return }
+
+        let itemTime = videoOutput.itemTime(forHostTime: CACurrentMediaTime())
+        guard videoOutput.hasNewPixelBuffer(forItemTime: itemTime),
+              let pixelBuffer = videoOutput.copyPixelBuffer(forItemTime: itemTime, itemTimeForDisplay: nil) else { return }
+
+        lastReplayFrameTime = now
+
+        let frameSize = CGSize(width: CVPixelBufferGetWidth(pixelBuffer), height: CVPixelBufferGetHeight(pixelBuffer))
+        if cameraFrameSize != frameSize {
+            DispatchQueue.main.async { [weak self] in
+                self?.cameraFrameSize = frameSize
+            }
+        }
+
+        frameLock.lock()
+        latestFramePixelBuffer = pixelBuffer
+        frameLock.unlock()
+
+        let thermal = thermalStateForInference()
+        if thermal != .serious && thermal != .critical {
+            laneDetector?.processFrame(pixelBuffer: pixelBuffer, speedKMPH: currentSpeedKMPH)
+        }
+
+        autoreleasepool {
+            let inferenceStart = CACurrentMediaTime()
+            guard let visionModel else { return }
+            let request = VNCoreMLRequest(model: visionModel) { [weak self] request, error in
+                if let error {
+                    self?.logger.error("Vision request failed: \(error.localizedDescription, privacy: .public)")
+                    return
+                }
+                self?.recordInferenceDuration(CACurrentMediaTime() - inferenceStart)
+                self?.handle(request: request, pixelBuffer: pixelBuffer)
+            }
+            request.imageCropAndScaleOption = .scaleFill
+            request.regionOfInterest = CGRect(x: 0, y: 0, width: 1, height: 1)
+            let orientation = visionOrientation
+            do {
+                try VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: orientation).perform([request])
+            } catch {
+                logger.error("Vision handler failed: \(error.localizedDescription, privacy: .public)")
+            }
         }
     }
 
