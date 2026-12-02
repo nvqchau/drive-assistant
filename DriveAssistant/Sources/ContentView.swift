@@ -449,6 +449,27 @@ struct ContentView: View {
                     .transition(.opacity)
             }
         }
+        .overlay(alignment: .top) {
+            if model.camera.isReplayingVideo {
+                Button(action: { model.camera.stopVideoReplay() }) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "stop.fill")
+                            .font(.system(size: 16, weight: .bold))
+                        Text(model.usesVietnamese ? "Dừng phát video" : "Stop Replay")
+                            .font(.system(size: 16, weight: .semibold, design: .rounded))
+                    }
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 12)
+                    .background(Color.red.opacity(0.9), in: Capsule())
+                    .shadow(color: Color.black.opacity(0.4), radius: 8, x: 0, y: 4)
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 12)
+                .transition(.move(edge: .top).combined(with: .opacity))
+                .animation(.spring(response: 0.3, dampingFraction: 0.8), value: model.camera.isReplayingVideo)
+            }
+        }
     }
 
     private func screenRect(forVisionBox box: CGRect, in screenSize: CGSize) -> CGRect {

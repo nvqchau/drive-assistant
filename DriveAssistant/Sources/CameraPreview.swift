@@ -19,7 +19,11 @@ final class PreviewView: UIView {
     private let camera: CameraManager
     private var orientationObserver: NSObjectProtocol?
     private var sessionObserver: NSObjectProtocol?
+    private var replayObserver: NSObjectProtocol?
     private let logger = Logger(subsystem: "vn.ai.driveassistant", category: "Preview")
+
+    private var videoPlayerLayer: AVPlayerLayer?
+    private var isShowingReplay = false
 
     override class var layerClass: AnyClass {
         AVCaptureVideoPreviewLayer.self
@@ -68,6 +72,15 @@ final class PreviewView: UIView {
         ) { [weak self] _ in
             self?.updatePreviewLayout()
         }
+
+        // Observe replay state changes
+        replayObserver = NotificationCenter.default.addObserver(
+            forName: .init("CameraReplayStateChanged"),
+            object: camera,
+            queue: .main
+        ) { [weak self] _ in
+            self?.updateReplayState()
+        }
     }
 
     deinit {
@@ -77,7 +90,41 @@ final class PreviewView: UIView {
         if let sessionObserver {
             NotificationCenter.default.removeObserver(sessionObserver)
         }
+        if let replayObserver {
+            NotificationCenter.default.removeObserver(replayObserver)
+        }
         UIDevice.current.endGeneratingDeviceOrientationNotifications()
+        videoPlayerLayer?.removeFromSuperlayer()
+        videoPlayerLayer = nil
+    }
+
+    private func updateReplayState() {
+        let shouldShowReplay = camera.isReplayingVideo && camera.replayPlayer != nil
+        guard shouldShowReplay != isShowingReplay else { return }
+        isShowingReplay = shouldShowReplay
+
+        if shouldShowReplay {
+            // Hide capture preview layer
+            previewLayer?.isHidden = true
+
+            // Create and add video player layer
+            if let player = camera.replayPlayer {
+                let playerLayer = AVPlayerLayer(player: player)
+                playerLayer.videoGravity = AVLayerVideoGravity.resizeAspectFill
+                playerLayer.frame = bounds
+                layer.addSublayer(playerLayer)
+                videoPlayerLayer = playerLayer
+                logger.info("Video replay layer added; bounds=\(self.bounds.debugDescription, privacy: .public)")
+            }
+        } else {
+            // Show capture preview layer
+            previewLayer?.isHidden = false
+
+            // Remove video player layer
+            videoPlayerLayer?.removeFromSuperlayer()
+            videoPlayerLayer = nil
+            logger.info("Video replay layer removed; live camera restored")
+        }
     }
 
     override func layoutSubviews() {
@@ -88,12 +135,16 @@ final class PreviewView: UIView {
     func updatePreviewLayout() {
         guard let previewLayer = previewLayer else { return }
         previewLayer.frame = bounds
-        previewLayer.videoGravity = .resizeAspectFill
+        previewLayer.videoGravity = AVLayerVideoGravity.resizeAspectFill
         camera.updateVideoOrientation()
         logger.debug("Preview layout; bounds=\(self.bounds.debugDescription, privacy: .public) orientation=\(String(describing: self.camera.videoOrientation), privacy: .public)")
         guard let connection = previewLayer.connection else { return }
         if connection.isVideoOrientationSupported {
             connection.videoOrientation = camera.videoOrientation
         }
+
+        // Also update video player layer frame
+        videoPlayerLayer?.frame = bounds
+        videoPlayerLayer?.videoGravity = AVLayerVideoGravity.resizeAspectFill
     }
 }

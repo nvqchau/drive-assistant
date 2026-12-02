@@ -89,7 +89,7 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
 
     // Video Replay
     @Published var isReplayingVideo: Bool = false
-    private var replayPlayer: AVPlayer?
+    var replayPlayer: AVPlayer?  // Internal for CameraPreview access
     private var replayPlayerItem: AVPlayerItem?
     private var videoOutput: AVPlayerItemVideoOutput?
     private var replayDisplayLink: CADisplayLink?
@@ -321,10 +321,6 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         stop()
         stopVideoReplayInternal()
 
-        DispatchQueue.main.async {
-            self.isReplayingVideo = true
-        }
-
         let asset = AVAsset(url: url)
         let playerItem = AVPlayerItem(asset: asset)
         self.replayPlayerItem = playerItem
@@ -356,6 +352,11 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         self.replayDisplayLink?.add(to: .main, forMode: .common)
 
         player.play()
+
+        DispatchQueue.main.async {
+            self.isReplayingVideo = true
+            NotificationCenter.default.post(name: .init("CameraReplayStateChanged"), object: self)
+        }
         self.logger.info("Video replay started at 15 FPS")
     }
 
@@ -364,6 +365,7 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         stopVideoReplayInternal()
         DispatchQueue.main.async {
             self.isReplayingVideo = false
+            NotificationCenter.default.post(name: .init("CameraReplayStateChanged"), object: self)
         }
         start()
     }

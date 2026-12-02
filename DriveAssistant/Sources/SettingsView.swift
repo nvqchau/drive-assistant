@@ -1,11 +1,14 @@
 import SwiftUI
 import UIKit
+import PhotosUI
 
 struct SettingsView: View {
     @ObservedObject var model: DriveAssistantModel
     @State private var exportURL: URL?
     @State private var isShareSheetPresented = false
     @State private var isClearConfirmationPresented = false
+    @State private var selectedVideoItem: PhotosPickerItem?
+    @State private var isProcessingVideo = false
 
     var body: some View {
         NavigationView {
@@ -150,6 +153,19 @@ struct SettingsView: View {
                     Text(model.usesVietnamese ? "Chụp ảnh tự động khi phát hiện xe ngược chiều hoặc tốc độ đóng cửa bất thường (có thời gian chờ 5s)." : "Auto-capture when oncoming vehicle or abnormal closing speed detected (5s cooldown).")
                         .font(.caption)
                         .foregroundColor(.secondary)
+                    PhotosPicker(selection: $selectedVideoItem, matching: .videos, photoLibrary: .shared()) {
+                        Label(model.usesVietnamese ? "Phát lại video Dashcam" : "Replay Dashcam Video", systemImage: "play.rectangle.on.rectangle")
+                    }
+                    .disabled(isProcessingVideo)
+                    if isProcessingVideo {
+                        HStack {
+                            ProgressView()
+                                .scaleEffect(0.8)
+                            Text(model.usesVietnamese ? "Đang chuẩn bị video..." : "Preparing video...")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                    }
                     Button {
                         Task {
                             exportURL = await model.exportDiagnostics()
@@ -170,6 +186,33 @@ struct SettingsView: View {
             }
             .navigationTitle(model.usesVietnamese ? "Cài đặt nhanh" : "Quick Settings")
             .toolbar { ToolbarItem(placement: .navigationBarTrailing) { Button(model.usesVietnamese ? "Xong" : "Done") { model.isSettingsPresented = false } } }
+        }
+        .onChange(of: selectedVideoItem) { newItem in
+            guard let newItem else { return }
+            Task {
+                await MainActor.run { isProcessingVideo = true }
+                defer { Task { await MainActor.run { isProcessingVideo = false; selectedVideoItem = nil } } }
+
+                do {
+                    if let movieData = try await newItem.loadTransferable(type: Data.self) {
+                        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("replay_\(UUID().uuidString).mp4")
+                        try movieData.write(to: tempURL)
+
+                        await MainActor.run {
+                            model.isSettingsPresented = false
+                        }
+
+                        // Small delay to allow sheet dismissal animation
+                        try? await Task.sleep(nanoseconds: 300_000_000)
+
+                        await MainActor.run {
+                            model.camera.startVideoReplay(url: tempURL)
+                        }
+                    }
+                } catch {
+                    print("Failed to load video: \(error)")
+                }
+            }
         }
         .sheet(isPresented: $isShareSheetPresented) {
             if let exportURL {
