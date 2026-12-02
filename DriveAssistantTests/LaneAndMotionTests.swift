@@ -565,14 +565,8 @@ extension LaneAndMotionTests {
         ]
 
         // Use internal test helper to set dynamic lane state (bypasses CoreML)
+        // Publishes synchronously on main thread (test runs on @MainActor)
         detector.setTestLaneState(leftPoints: leftPoints, rightPoints: rightPoints)
-
-        // Give main actor time to publish the state
-        let expectation = XCTestExpectation(description: "Lane state published")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-            expectation.fulfill()
-        }
-        wait(for: [expectation], timeout: 1.0)
 
         // Get edges at y=0.75 (normalized, top-left origin)
         let edges = detector.getLaneEdgesAtY(0.75, imageSize: imageSize)
@@ -622,14 +616,8 @@ extension LaneAndMotionTests {
             CGPoint(x: 0.85, y: 0.95),
         ]
 
+        // Publish synchronously on main thread (test runs on @MainActor)
         detector.setTestLaneState(leftPoints: leftPoints, rightPoints: rightPoints)
-
-        // Give main actor time to publish the state
-        let expectation = XCTestExpectation(description: "Lane state published")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-            expectation.fulfill()
-        }
-        wait(for: [expectation], timeout: 1.0)
 
         // CameraManager expects Vision coordinates (y=0 at bottom), converts internally: bottomYFromTop = 1.0 - box.minY
         // For yFromTop=0.75, need box.minY = 0.25. Box height=0.2, so box = (x, 0.25, 0.1, 0.2)
@@ -647,13 +635,9 @@ extension LaneAndMotionTests {
         XCTAssertEqual(Double(result.outOfROI.first?.0.midX ?? 0), 0.48, accuracy: 0.01, "Vehicle at midX=0.48 should be outOfROI (left of left edge)")
 
         // --- Test 2: Dynamic lanes INACTIVE (confidence = 0) -> Static ROI fallback ---
-        detector.stop()  // Reset confidences to 0
-
-        let expectation2 = XCTestExpectation(description: "Lane state reset")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-            expectation2.fulfill()
-        }
-        wait(for: [expectation2], timeout: 1.0)
+        // Use new LaneDetector instance with default 0 confidence (no setTestLaneState called)
+        let detector2 = LaneDetector()
+        cameraManager.laneDetector = detector2
 
         // Static ROI at y=0.75: centerX=0.52, width≈0.335 -> spans [0.353, 0.687]
         // Vehicle at midX=0.52 (box 0.47-0.57) -> centerInside = true, IN

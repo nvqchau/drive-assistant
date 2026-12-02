@@ -1124,14 +1124,25 @@ extension LaneDetector {
         internalRightLaneConfidence = rightConfidence
         stateLock.unlock()
 
-        DispatchQueue.main.async { [weak self] in
-            self?.stateLock.lock()
-            self?.leftLanePoints = self?.internalLeftLanePoints ?? []
-            self?.rightLanePoints = self?.internalRightLanePoints ?? []
-            self?.leftLaneConfidence = self?.internalLeftLaneConfidence ?? 0
-            self?.rightLaneConfidence = self?.internalRightLaneConfidence ?? 0
-            self?.isLaneDetectionActive = (self?.internalLeftLaneConfidence ?? 0) > 0.5 || (self?.internalRightLaneConfidence ?? 0) > 0.5
-            self?.stateLock.unlock()
+        // If already on main thread, publish synchronously to avoid @MainActor wait(for:) deadlock
+        if Thread.isMainThread {
+            stateLock.lock()
+            leftLanePoints = internalLeftLanePoints
+            rightLanePoints = internalRightLanePoints
+            leftLaneConfidence = internalLeftLaneConfidence
+            rightLaneConfidence = internalRightLaneConfidence
+            isLaneDetectionActive = internalLeftLaneConfidence > 0.5 || internalRightLaneConfidence > 0.5
+            stateLock.unlock()
+        } else {
+            DispatchQueue.main.async { [weak self] in
+                self?.stateLock.lock()
+                self?.leftLanePoints = self?.internalLeftLanePoints ?? []
+                self?.rightLanePoints = self?.internalRightLanePoints ?? []
+                self?.leftLaneConfidence = self?.internalLeftLaneConfidence ?? 0
+                self?.rightLaneConfidence = self?.internalRightLaneConfidence ?? 0
+                self?.isLaneDetectionActive = (self?.internalLeftLaneConfidence ?? 0) > 0.5 || (self?.internalRightLaneConfidence ?? 0) > 0.5
+                self?.stateLock.unlock()
+            }
         }
     }
 }
