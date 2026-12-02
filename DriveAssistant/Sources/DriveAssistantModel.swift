@@ -33,6 +33,7 @@ enum DisplayThemeMode: String, CaseIterable {
 final class DriveAssistantModel: ObservableObject {
     @Published var distance: Double?
     @Published var speedKMPH: Double = 0
+    @Published var replaySimulatedSpeedKMPH: Double = 60.0
     @Published private(set) var gpsAccuracy: CLLocationAccuracy = .infinity
     @Published var isDangerous = false
     @Published var alertState: ADASAlertState = .normal
@@ -290,8 +291,39 @@ final class DriveAssistantModel: ObservableObject {
         location.$speedKMPH
             .receive(on: DispatchQueue.main)
             .sink { [weak self] newSpeed in
-                self?.applySpeedRateLimit(newSpeed)
-                self?.camera.currentSpeedKMPH = newSpeed
+                guard let self else { return }
+                if self.camera.isReplayingVideo {
+                    let simulatedSpeed = self.replaySimulatedSpeedKMPH
+                    self.speedKMPH = simulatedSpeed
+                    self.camera.currentSpeedKMPH = simulatedSpeed
+                } else {
+                    self.applySpeedRateLimit(newSpeed)
+                    self.camera.currentSpeedKMPH = self.speedKMPH
+                }
+            }
+            .store(in: &cancellables)
+
+        // Immediate speed sync when dragging replay slider — updates alerts/overspeed without waiting for GPS
+        $replaySimulatedSpeedKMPH
+            .combineLatest(camera.$isReplayingVideo)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] simulatedSpeed, isReplaying in
+                guard let self, isReplaying else { return }
+                self.speedKMPH = simulatedSpeed
+                self.camera.currentSpeedKMPH = simulatedSpeed
+                self.updateAlertState()
+                self.updateOverspeedState()
+            }
+            .store(in: &cancellables)
+
+        // Restore GPS speed when replay stops
+        camera.$isReplayingVideo
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] isReplaying in
+                guard let self, !isReplaying else { return }
+                self.speedKMPH = self.location.speedKMPH
+                self.camera.currentSpeedKMPH = self.location.speedKMPH
             }
             .store(in: &cancellables)
 

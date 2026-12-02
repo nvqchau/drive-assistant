@@ -1,5 +1,7 @@
 import XCTest
 import CoreGraphics
+import CoreMedia
+import AVFoundation
 @testable import DriveAssistant
 
 /// Tests for LaneDetector forward lane ROI and MotionManager mount shift detection.
@@ -717,5 +719,123 @@ final class VideoReplayTests: XCTestCase {
         // Camera authorization status should remain valid
         let status = cameraManager.cameraAuthorizationStatus
         XCTAssertNotEqual(status, .notDetermined, "Camera authorization should be determined")
+    }
+
+    func testVideoReplay_ExtractsFramesFromGeneratedMP4() async throws {
+        // Create 640x360 H.264 MP4 using AVAssetWriter
+        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("test_replay_\(UUID().uuidString).mp4")
+        try await createSyntheticMP4(at: tempURL, size: CGSize(width: 640, height: 360), duration: 0.5)
+
+        // Start replay
+        cameraManager.startVideoReplay(url: tempURL)
+
+        // Wait for isReplayingVideo to become true
+        var timeout = 0
+        while !cameraManager.isReplayingVideo && timeout < 50 {
+            try await Task.sleep(nanoseconds: 100_000_000) // 100ms
+            timeout += 1
+        }
+        XCTAssertTrue(cameraManager.isReplayingVideo, "Should be replaying after startVideoReplay")
+
+        // Wait for frame extraction (0.8s at 15 FPS = 12 frames) - longer for CI stability
+        try await Task.sleep(nanoseconds: 800_000_000)
+
+        // Assert frame size - wait for it to be set if needed
+        var frameTimeout = 0
+        while cameraManager.cameraFrameSize != CGSize(width: 640, height: 360) && frameTimeout < 20 {
+            try await Task.sleep(nanoseconds: 100_000_000)
+            frameTimeout += 1
+        }
+        XCTAssertEqual(cameraManager.cameraFrameSize, CGSize(width: 640, height: 360), "Frame size should match generated video")
+
+        // Stop replay
+        cameraManager.stopVideoReplay()
+        await waitForMainQueue()
+
+        // Verify cleanup
+        XCTAssertFalse(cameraManager.isReplayingVideo, "Should not be replaying after stopVideoReplay")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: tempURL.path), "Temporary file should be cleaned up")
+    }
+
+    // Helper to create a synthetic H.264 MP4 using AVAssetWriter
+    private func createSyntheticMP4(at url: URL, size: CGSize, duration: TimeInterval) async throws {
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+
+        let videoSettings: [String: Any] = [
+            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoWidthKey: Int(size.width),
+            AVVideoHeightKey: Int(size.height),
+            AVVideoCompressionPropertiesKey: [
+                AVVideoAverageBitRateKey: 1_000_000,
+                AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel
+            ]
+        ]
+
+        let writerInput = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
+        writerInput.expectsMediaDataInRealTime = false
+        writer.add(writerInput)
+
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(
+            assetWriterInput: writerInput,
+            sourcePixelBufferAttributes: [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32ARGB,
+                kCVPixelBufferWidthKey as String: Int(size.width),
+                kCVPixelBufferHeightKey as String: Int(size.height),
+                kCVPixelBufferIOSurfacePropertiesKey as String: [:]
+            ]
+        )
+
+        writer.startWriting()
+        writer.startSession(atSourceTime: .zero)
+
+        let frameDuration = CMTime(value: 1, timescale: 30) // 30 FPS
+        let totalFrames = Int(duration * 30)
+        var frameCount = 0
+
+        while frameCount < totalFrames {
+            if writerInput.isReadyForMoreMediaData {
+                var pixelBuffer: CVPixelBuffer?
+                let attrs: [String: Any] = [
+                    kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32ARGB,
+                    kCVPixelBufferWidthKey as String: Int(size.width),
+                    kCVPixelBufferHeightKey as String: Int(size.height),
+                    kCVPixelBufferIOSurfacePropertiesKey as String: [:]
+                ]
+                CVPixelBufferCreate(kCFAllocatorDefault, Int(size.width), Int(size.height), kCVPixelFormatType_32ARGB, attrs as CFDictionary, &pixelBuffer)
+
+                if let pb = pixelBuffer {
+                    CVPixelBufferLockBaseAddress(pb, [])
+                    let context = CGContext(
+                        data: CVPixelBufferGetBaseAddress(pb),
+                        width: Int(size.width),
+                        height: Int(size.height),
+                        bitsPerComponent: 8,
+                        bytesPerRow: CVPixelBufferGetBytesPerRow(pb),
+                        space: CGColorSpaceCreateDeviceRGB(),
+                        bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
+                    )
+                    // Fill with a gradient pattern for visual variety
+                    if let ctx = context {
+                        let colors = [UIColor.red.cgColor, UIColor.blue.cgColor] as CFArray
+                        let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1])
+                        ctx.drawLinearGradient(gradient!, start: .zero, end: CGPoint(x: size.width, y: size.height), options: [])
+                    }
+                    CVPixelBufferUnlockBaseAddress(pb, [])
+
+                    let presentationTime = CMTime(value: Int64(frameCount), timescale: 30)
+                    adaptor.append(pb, withPresentationTime: presentationTime)
+                    frameCount += 1
+                }
+            } else {
+                try await Task.sleep(nanoseconds: 10_000_000) // 10ms
+            }
+        }
+
+        writerInput.markAsFinished()
+        await writer.finishWriting()
+
+        if writer.status == .failed {
+            throw writer.error ?? NSError(domain: "AVAssetWriter", code: -1, userInfo: nil)
+        }
     }
 }

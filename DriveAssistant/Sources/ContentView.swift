@@ -451,20 +451,47 @@ struct ContentView: View {
         }
         .overlay(alignment: .top) {
             if model.camera.isReplayingVideo {
-                Button(action: { model.camera.stopVideoReplay() }) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "stop.fill")
-                            .font(.system(size: 16, weight: .bold))
-                        Text(model.usesVietnamese ? "Dừng phát video" : "Stop Replay")
-                            .font(.system(size: 16, weight: .semibold, design: .rounded))
+                VStack(spacing: 8) {
+                    // Replay speed control pill
+                    HStack(spacing: 12) {
+                        Text("\(Int(model.replaySimulatedSpeedKMPH)) km/h")
+                            .font(.system(size: 14, weight: .bold, design: .rounded))
+                            .foregroundColor(.white)
+                            .monospacedDigit()
+                            .frame(width: 70, alignment: .trailing)
+
+                        Slider(value: $model.replaySimulatedSpeedKMPH, in: 0...120, step: 5)
+                            .frame(width: 180)
+                            .tint(.cyan)
+
+                        Text(model.usesVietnamese ? "Tốc độ mô phỏng" : "Sim Speed")
+                            .font(.system(size: 11, weight: .medium, design: .rounded))
+                            .foregroundColor(.white.opacity(0.7))
                     }
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 12)
-                    .background(Color.red.opacity(0.9), in: Capsule())
-                    .shadow(color: Color.black.opacity(0.4), radius: 8, x: 0, y: 4)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(Color.black.opacity(0.6), in: Capsule())
+                    .overlay(
+                        Capsule().stroke(Color.white.opacity(0.2), lineWidth: 1)
+                    )
+                    .shadow(color: Color.black.opacity(0.3), radius: 8, x: 0, y: 4)
+
+                    // Stop Replay button
+                    Button(action: { model.camera.stopVideoReplay() }) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "stop.fill")
+                                .font(.system(size: 16, weight: .bold))
+                            Text(model.usesVietnamese ? "Dừng phát video" : "Stop Replay")
+                                .font(.system(size: 16, weight: .semibold, design: .rounded))
+                        }
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 12)
+                        .background(Color.red.opacity(0.9), in: Capsule())
+                        .shadow(color: Color.black.opacity(0.4), radius: 8, x: 0, y: 4)
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
                 .padding(.top, 12)
                 .transition(.move(edge: .top).combined(with: .opacity))
                 .animation(.spring(response: 0.3, dampingFraction: 0.8), value: model.camera.isReplayingVideo)

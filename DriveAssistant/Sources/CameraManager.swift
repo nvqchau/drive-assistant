@@ -96,6 +96,7 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
     private var replayEndObserver: NSObjectProtocol?
     private let replayTargetFPS: TimeInterval = 1.0 / 15.0
     private var lastReplayFrameTime: TimeInterval = 0
+    private var temporaryReplayURL: URL?
 
     // Camera brightness sampling (every ~1.5s)
     private var lastBrightnessSampleTime: TimeInterval = 0
@@ -321,6 +322,8 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         stop()
         stopVideoReplayInternal()
 
+        self.temporaryReplayURL = url
+
         let asset = AVAsset(url: url)
         let playerItem = AVPlayerItem(asset: asset)
         self.replayPlayerItem = playerItem
@@ -384,6 +387,12 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         replayPlayerItem = nil
         videoOutput = nil
 
+        if let tempURL = temporaryReplayURL {
+            try? FileManager.default.removeItem(at: tempURL)
+            logger.info("Removed temporary replay file: \(tempURL.lastPathComponent, privacy: .public)")
+            temporaryReplayURL = nil
+        }
+
         frameLock.lock()
         latestFramePixelBuffer = nil
         frameLock.unlock()
@@ -427,13 +436,14 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
                     return
                 }
                 self?.recordInferenceDuration(CACurrentMediaTime() - inferenceStart)
-                self?.handle(request: request, pixelBuffer: pixelBuffer)
+                // Use .up orientation for desk replay videos so they're never upside-down
+                self?.handle(request: request, pixelBuffer: pixelBuffer, orientation: .up)
             }
             request.imageCropAndScaleOption = .scaleFill
             request.regionOfInterest = CGRect(x: 0, y: 0, width: 1, height: 1)
-            let orientation = visionOrientation
+            // Use .up orientation for desk replay videos
             do {
-                try VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: orientation).perform([request])
+                try VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: .up).perform([request])
             } catch {
                 logger.error("Vision handler failed: \(error.localizedDescription, privacy: .public)")
             }
@@ -516,7 +526,7 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
                     return
                 }
                 self?.recordInferenceDuration(CACurrentMediaTime() - inferenceStart)
-                self?.handle(request: request, pixelBuffer: pixelBuffer)
+                self?.handle(request: request, pixelBuffer: pixelBuffer, orientation: self?.visionOrientation)
             }
             // Use .scaleFill to match 640x640 unified training aspect ratio (YOLO bbox coords preserved)
             request.imageCropAndScaleOption = .scaleFill
@@ -529,7 +539,7 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
             }
         }
     }
-    
+
     private func sampleCameraBrightness(sampleBuffer: CMSampleBuffer) {
         // Try EXIF brightness value first
         if let exifDict = CMGetAttachment(sampleBuffer, key: kCGImagePropertyExifDictionary, attachmentModeOut: nil) as? [String: Any],
@@ -748,10 +758,13 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         return cachedVisionOrientation
     }
 
-    private func handle(request: VNRequest, pixelBuffer: CVPixelBuffer) {
+    private func handle(request: VNRequest, pixelBuffer: CVPixelBuffer, orientation: CGImagePropertyOrientation? = nil) {
         let now = CACurrentMediaTime()
         // Get ALL observations from unified model (vehicles + traffic signs)
         let allObservations = request.results as? [VNRecognizedObjectObservation] ?? []
+
+        // Use .up for replay, visionOrientation for live camera
+        let tsrOrientation = orientation ?? visionOrientation
 
         // Forward ALL observations to TrafficSignDetector for TSR processing (single-pass unified inference)
         if enableSpeedSignRecognition {
@@ -761,8 +774,8 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
             if now - lastTSRProcessTime >= tsrInterval {
                 lastTSRProcessTime = now
                 trafficSignDetector.setThermalState(currentThermal)
-                trafficSignDetector.setVisionOrientation(visionOrientation)
-                trafficSignDetector.processObservations(allObservations, pixelBuffer: pixelBuffer, orientation: visionOrientation)
+                trafficSignDetector.setVisionOrientation(tsrOrientation)
+                trafficSignDetector.processObservations(allObservations, pixelBuffer: pixelBuffer, orientation: tsrOrientation)
             }
         }
 
