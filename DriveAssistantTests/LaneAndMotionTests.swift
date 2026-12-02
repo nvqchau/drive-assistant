@@ -716,9 +716,12 @@ final class VideoReplayTests: XCTestCase {
         cameraManager.stopVideoReplay()
         await waitForMainQueue()
 
-        // Camera authorization status should remain valid
-        let status = cameraManager.cameraAuthorizationStatus
-        XCTAssertNotEqual(status, .notDetermined, "Camera authorization should be determined")
+        // On headless CI runners, AVCaptureDevice.authorizationStatus may be .notDetermined
+        // Verify replay state is fully cleaned up and authorization status mirrors system
+        XCTAssertFalse(cameraManager.isReplayingVideo, "Replay should be stopped")
+        XCTAssertNil(cameraManager.replayPlayer, "Replay player should be released")
+        XCTAssertEqual(cameraManager.cameraAuthorizationStatus, AVCaptureDevice.authorizationStatus(for: .video),
+            "Camera authorization status should match system")
     }
 
     func testVideoReplay_ExtractsFramesFromGeneratedMP4() async throws {
