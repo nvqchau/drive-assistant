@@ -469,7 +469,7 @@ struct ContentView: View {
                             .foregroundColor(.white.opacity(0.7))
                     }
                     .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
+                    .padding(.vertical, 7)
                     .background(Color.black.opacity(0.6), in: Capsule())
                     .overlay(
                         Capsule().stroke(Color.white.opacity(0.2), lineWidth: 1)
@@ -1011,7 +1011,7 @@ private struct LaneCarpet: View {
                 fillPath
                     .fill(
                         LinearGradient(
-                            colors: [.cyan.opacity(0.24), .cyan.opacity(0.04)],
+                            colors: [.cyan.opacity(0.32), .cyan.opacity(0.08)],
                             startPoint: .bottom,
                             endPoint: .top
                         )
@@ -1021,22 +1021,22 @@ private struct LaneCarpet: View {
                 leftPath
                     .stroke(
                         LinearGradient(
-                            colors: [leftColor.opacity(0.85), leftColor.opacity(0.15)],
+                            colors: [leftColor.opacity(0.95), leftColor.opacity(0.25)],
                             startPoint: .bottom,
                             endPoint: .top
                         ),
-                        style: StrokeStyle(lineWidth: 3.5, lineCap: .round)
+                        style: StrokeStyle(lineWidth: 4.0, lineCap: .round)
                     )
 
                 // Right lane line
                 rightPath
                     .stroke(
                         LinearGradient(
-                            colors: [rightColor.opacity(0.85), rightColor.opacity(0.15)],
+                            colors: [rightColor.opacity(0.95), rightColor.opacity(0.25)],
                             startPoint: .bottom,
                             endPoint: .top
                         ),
-                        style: StrokeStyle(lineWidth: 3.5, lineCap: .round)
+                        style: StrokeStyle(lineWidth: 4.0, lineCap: .round)
                     )
 
                 // Departure pulsing alert on crossed rail

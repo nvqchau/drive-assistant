@@ -873,7 +873,7 @@ final class VideoReplayTests: XCTestCase {
         ]
 
         // Call regularizeLaneRail directly (now internal)
-        let regularized = detector.regularizeLaneRail(zigZagPoints)
+        let regularized = detector.regularizeLaneRail(zigZagPoints, isLeft: true)
         XCTAssertNotNil(regularized, "Regularization should succeed")
 
         let leftPoints = regularized!
@@ -901,6 +901,23 @@ final class VideoReplayTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(pt.x, 0.02, "X should be >= 0.02")
             XCTAssertLessThanOrEqual(pt.x, 0.98, "X should be <= 0.98")
         }
+
+        // Assert zero zig-zag slope reversals (monotonic x)
+        func maxXDirectionChanges(_ points: [CGPoint]) -> Int {
+            guard points.count >= 3 else { return 0 }
+            var changes = 0
+            var prevSign: Int = 0
+            for i in 1..<points.count {
+                let dx = points[i].x - points[i-1].x
+                let sign = dx > 0.001 ? 1 : (dx < -0.001 ? -1 : 0)
+                if sign != 0 && prevSign != 0 && sign != prevSign {
+                    changes += 1
+                }
+                if sign != 0 { prevSign = sign }
+            }
+            return changes
+        }
+        XCTAssertEqual(maxXDirectionChanges(leftPoints), 0, "Regularized rail should have 0 x-direction changes (no zig-zag)")
     }
 
     // Helper to create a synthetic H.264 MP4 using AVAssetWriter

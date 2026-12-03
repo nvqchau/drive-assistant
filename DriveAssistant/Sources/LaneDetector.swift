@@ -573,17 +573,33 @@ final class LaneDetector: ObservableObject {
         }
 
         // Regularize selected rails to eliminate zig-zag anchor artifacts
-        let regularizedLeft = bestLeft.map { regularizeLaneRail($0.points) } ?? nil
-        let regularizedRight = bestRight.map { regularizeLaneRail($0.points) } ?? nil
+        let regularizedLeft = bestLeft.map { regularizeLaneRail($0.points, isLeft: true) } ?? nil
+        let regularizedRight = bestRight.map { regularizeLaneRail($0.points, isLeft: false) } ?? nil
 
-        // Log per-channel anchor counts + selected rail bottomX for diagnostics
+        // Log per-channel anchor counts + selected rail bottomX for diagnostics (logger)
         logger.info("UFLDv2 anchors: ch0=\(channelAnchorCounts[0] ?? 0) ch1=\(channelAnchorCounts[1] ?? 0) ch2=\(channelAnchorCounts[2] ?? 0) ch3=\(channelAnchorCounts[3] ?? 0) | leftCandidates=\(leftCandidates.count) rightCandidates=\(rightCandidates.count) | selectedLeft=\(bestLeft?.channel ?? -1)(bottomX=\(String(format: "%.3f", bestLeft?.bottomX ?? 0))) selectedRight=\(bestRight?.channel ?? -1)(bottomX=\(String(format: "%.3f", bestRight?.bottomX ?? 0)))")
+
+        // Emit rich ldws_debug to DiagnosticsLogStore
+        let ch0 = channelAnchorCounts[0] ?? 0
+        let ch1 = channelAnchorCounts[1] ?? 0
+        let ch2 = channelAnchorCounts[2] ?? 0
+        let ch3 = channelAnchorCounts[3] ?? 0
+        let leftCh = bestLeft?.channel ?? -1
+        let leftBX = bestLeft?.bottomX ?? 0
+        let rightCh = bestRight?.channel ?? -1
+        let rightBX = bestRight?.bottomX ?? 0
+        let leftCount = leftCandidates.count
+        let rightCount = rightCandidates.count
+        Task { [weak self] in
+            await self?.diagnostics?.record(type: "ldws_debug",
+                details: "ch0=\(ch0) ch1=\(ch1) ch2=\(ch2) ch3=\(ch3) leftC=\(leftCount) rightC=\(rightCount) L=\(leftCh)(\(String(format: "%.3f", leftBX))) R=\(rightCh)(\(String(format: "%.3f", rightBX)))")
+        }
 
         return (regularizedLeft, regularizedRight)
     }
 
     /// Filter horizontal outlier spikes and fit smooth least-squares line, resample 20 points from y=max(0.42,minY) to y=min(0.95,maxY)
-    internal func regularizeLaneRail(_ rawPoints: [CGPoint]) -> [CGPoint]? {
+    internal func regularizeLaneRail(_ rawPoints: [CGPoint], isLeft: Bool) -> [CGPoint]? {
         guard rawPoints.count >= 4 else { return nil }
 
         // Sort by y ascending (top to bottom)

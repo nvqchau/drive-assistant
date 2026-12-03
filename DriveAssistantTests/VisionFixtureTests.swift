@@ -258,9 +258,30 @@ final class VisionFixtureTests: XCTestCase {
                 XCTAssertGreaterThanOrEqual(edges.left, 0.02, "Left edge should be >= 0.02 (in bounds)")
                 XCTAssertLessThanOrEqual(edges.right, 0.98, "Right edge should be <= 0.98 (in bounds)")
                 XCTAssertGreaterThanOrEqual(edges.right - edges.left, 0.15, "Lane width at y=0.75 should be >= 0.15")
+                XCTAssertLessThanOrEqual(edges.right - edges.left, 0.52, "Lane width at y=0.75 should be <= 0.52 (prevent outer-curb bleed)")
             } else {
                 XCTFail("getLaneEdgesAtY(0.75) should return valid edges when locked")
             }
+
+            // Assert zero zig-zag slope reversals along lane points
+            let leftPoints = laneDetector.leftLanePoints
+            let rightPoints = laneDetector.rightLanePoints
+            func maxXDirectionChanges(_ points: [CGPoint]) -> Int {
+                guard points.count >= 3 else { return 0 }
+                var changes = 0
+                var prevSign: Int = 0
+                for i in 1..<points.count {
+                    let dx = points[i].x - points[i-1].x
+                    let sign = dx > 0.001 ? 1 : (dx < -0.001 ? -1 : 0)
+                    if sign != 0 && prevSign != 0 && sign != prevSign {
+                        changes += 1
+                    }
+                    if sign != 0 { prevSign = sign }
+                }
+                return changes
+            }
+            XCTAssertLessThanOrEqual(maxXDirectionChanges(leftPoints), 1, "Left lane should have <= 1 x-direction change (no zig-zag)")
+            XCTAssertLessThanOrEqual(maxXDirectionChanges(rightPoints), 1, "Right lane should have <= 1 x-direction change (no zig-zag)")
         }
     }
 
@@ -310,7 +331,7 @@ final class VisionFixtureTests: XCTestCase {
             XCTAssertFalse(testLaneDetector.leftLaneConfidence.isNaN, "Left confidence should be valid")
             XCTAssertFalse(testLaneDetector.rightLaneConfidence.isNaN, "Right confidence should be valid")
 
-            // Verify lane geometry: non-empty points, valid lane width >= 0.15
+            // Verify lane geometry: non-empty points, valid lane width >= 0.15 and <= 0.52
             XCTAssertFalse(testLaneDetector.leftLanePoints.isEmpty, "Left lane points should not be empty when locked")
             XCTAssertFalse(testLaneDetector.rightLanePoints.isEmpty, "Right lane points should not be empty when locked")
             let imageSize = CGSize(width: 1280, height: 720)
@@ -319,9 +340,30 @@ final class VisionFixtureTests: XCTestCase {
                 XCTAssertGreaterThanOrEqual(edges.left, 0.02, "Left edge should be >= 0.02 (in bounds)")
                 XCTAssertLessThanOrEqual(edges.right, 0.98, "Right edge should be <= 0.98 (in bounds)")
                 XCTAssertGreaterThanOrEqual(edges.right - edges.left, 0.15, "Lane width at y=0.75 should be >= 0.15")
+                XCTAssertLessThanOrEqual(edges.right - edges.left, 0.52, "Lane width at y=0.75 should be <= 0.52 (prevent outer-curb bleed)")
             } else {
                 XCTFail("getLaneEdgesAtY(0.75) should return valid edges when locked")
             }
+
+            // Assert zero zig-zag slope reversals along lane points
+            let leftPoints = testLaneDetector.leftLanePoints
+            let rightPoints = testLaneDetector.rightLanePoints
+            func maxXDirectionChanges(_ points: [CGPoint]) -> Int {
+                guard points.count >= 3 else { return 0 }
+                var changes = 0
+                var prevSign: Int = 0
+                for i in 1..<points.count {
+                    let dx = points[i].x - points[i-1].x
+                    let sign = dx > 0.001 ? 1 : (dx < -0.001 ? -1 : 0)
+                    if sign != 0 && prevSign != 0 && sign != prevSign {
+                        changes += 1
+                    }
+                    if sign != 0 { prevSign = sign }
+                }
+                return changes
+            }
+            XCTAssertLessThanOrEqual(maxXDirectionChanges(leftPoints), 1, "Left lane should have <= 1 x-direction change (no zig-zag)")
+            XCTAssertLessThanOrEqual(maxXDirectionChanges(rightPoints), 1, "Right lane should have <= 1 x-direction change (no zig-zag)")
         }
     }
 
