@@ -452,24 +452,24 @@ struct ContentView: View {
         .overlay(alignment: .top) {
             if model.camera.isReplayingVideo {
                 VStack(spacing: 8) {
-                    // Replay speed control pill
-                    HStack(spacing: 12) {
+                    // Replay speed control pill (compact)
+                    HStack(spacing: 8) {
                         Text("\(Int(model.replaySimulatedSpeedKMPH)) km/h")
-                            .font(.system(size: 14, weight: .bold, design: .rounded))
+                            .font(.system(size: 13, weight: .bold, design: .rounded))
                             .foregroundColor(.white)
                             .monospacedDigit()
-                            .frame(width: 70, alignment: .trailing)
+                            .frame(width: 65, alignment: .trailing)
 
                         Slider(value: $model.replaySimulatedSpeedKMPH, in: 0...120, step: 5)
-                            .frame(width: 180)
+                            .frame(width: 120)
                             .tint(.cyan)
 
-                        Text(model.usesVietnamese ? "Tốc độ mô phỏng" : "Sim Speed")
-                            .font(.system(size: 11, weight: .medium, design: .rounded))
+                        Text(model.usesVietnamese ? "Mô phỏng" : "Sim")
+                            .font(.system(size: 10, weight: .medium, design: .rounded))
                             .foregroundColor(.white.opacity(0.7))
                     }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
                     .background(Color.black.opacity(0.6), in: Capsule())
                     .overlay(
                         Capsule().stroke(Color.white.opacity(0.2), lineWidth: 1)
@@ -1007,38 +1007,38 @@ private struct LaneCarpet: View {
             let (leftPath, rightPath, fillPath, leftColor, rightColor, showLeftAlert, showRightAlert) = buildLanePaths(canvasSize: canvasSize, cameraFrameSize: cameraFrameSize)
             
             ZStack {
-                // Interior fill
+                // Interior fill - increased daylight visibility
                 fillPath
                     .fill(
                         LinearGradient(
-                            colors: [.cyan.opacity(0.08), .cyan.opacity(0.0)],
+                            colors: [.cyan.opacity(0.24), .cyan.opacity(0.04)],
                             startPoint: .bottom,
                             endPoint: .top
                         )
                     )
-                
+
                 // Left lane line - color based on state: cyan (normal) -> amber (drifting) -> red (alert)
                 leftPath
                     .stroke(
                         LinearGradient(
-                            colors: [leftColor.opacity(0.55), leftColor.opacity(0.0)],
+                            colors: [leftColor.opacity(0.85), leftColor.opacity(0.15)],
                             startPoint: .bottom,
                             endPoint: .top
                         ),
-                        style: StrokeStyle(lineWidth: 2.5, lineCap: .round)
+                        style: StrokeStyle(lineWidth: 3.5, lineCap: .round)
                     )
-                
+
                 // Right lane line
                 rightPath
                     .stroke(
                         LinearGradient(
-                            colors: [rightColor.opacity(0.55), rightColor.opacity(0.0)],
+                            colors: [rightColor.opacity(0.85), rightColor.opacity(0.15)],
                             startPoint: .bottom,
                             endPoint: .top
                         ),
-                        style: StrokeStyle(lineWidth: 2.5, lineCap: .round)
+                        style: StrokeStyle(lineWidth: 3.5, lineCap: .round)
                     )
-                
+
                 // Departure pulsing alert on crossed rail
                 if showLeftAlert {
                     leftPath

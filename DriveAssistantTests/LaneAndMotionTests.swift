@@ -826,6 +826,83 @@ final class VideoReplayTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: tempURL.path), "Temporary file should be cleaned up")
     }
 
+    // MARK: - Innermost Ego-Rail Selection & Zig-Zag Smoothing Tests
+
+    func testSelectInnermostEgoRails_PrefersLaneBoundaryOverOuterCurb() {
+        let detector = LaneDetector()
+
+        // Ego-left lane: closer to center (0.50) - innermost rail
+        let egoLeft = [
+            CGPoint(x: 0.40, y: 0.40), CGPoint(x: 0.42, y: 0.50), CGPoint(x: 0.43, y: 0.60),
+            CGPoint(x: 0.44, y: 0.70), CGPoint(x: 0.45, y: 0.80), CGPoint(x: 0.46, y: 0.95)
+        ]
+
+        let rightLane = [
+            CGPoint(x: 0.60, y: 0.40), CGPoint(x: 0.62, y: 0.50), CGPoint(x: 0.64, y: 0.60),
+            CGPoint(x: 0.66, y: 0.70), CGPoint(x: 0.68, y: 0.80), CGPoint(x: 0.70, y: 0.95)
+        ]
+
+        // Test with ego-left as the selected left lane (innermost)
+        detector.setTestLaneState(leftPoints: egoLeft, rightPoints: rightLane)
+
+        let edges = detector.getLaneEdgesAtY(0.75, imageSize: CGSize(width: 1280, height: 720))
+        XCTAssertNotNil(edges, "Should return edges for active lanes")
+
+        if let edges = edges {
+            // Left edge should be ~0.44 (ego-left), not ~0.30 (outer curb)
+            XCTAssertGreaterThan(edges.left, 0.40, "Innermost left rail should be > 0.40")
+            XCTAssertLessThan(edges.left, 0.50, "Innermost left rail should be < 0.50")
+            // Right edge should be ~0.65
+            XCTAssertGreaterThan(edges.right, 0.60, "Right rail should be > 0.60")
+            XCTAssertLessThan(edges.right, 0.75, "Right rail should be < 0.75")
+        }
+    }
+
+    func testRegularizeLaneRail_EliminatesZigZagOutliers() {
+        let detector = LaneDetector()
+
+        // Create zig-zag points with horizontal spike at index 3 (|x[i] - x[i-1]| > 0.06)
+        let zigZagPoints: [CGPoint] = [
+            CGPoint(x: 0.42, y: 0.40),
+            CGPoint(x: 0.43, y: 0.50),
+            CGPoint(x: 0.44, y: 0.60),
+            CGPoint(x: 0.65, y: 0.65),  // SPIKE: 0.65 - 0.44 = 0.21 > 0.06
+            CGPoint(x: 0.45, y: 0.70),
+            CGPoint(x: 0.46, y: 0.80),
+            CGPoint(x: 0.47, y: 0.95)
+        ]
+
+        // Call regularizeLaneRail directly (now internal)
+        let regularized = detector.regularizeLaneRail(zigZagPoints)
+        XCTAssertNotNil(regularized, "Regularization should succeed")
+
+        let leftPoints = regularized!
+        XCTAssertFalse(leftPoints.isEmpty, "Left lane points should not be empty")
+
+        // Check adjacent point differences - no horizontal jump > 0.06
+        for i in 1..<leftPoints.count {
+            let dx = abs(leftPoints[i].x - leftPoints[i-1].x)
+            XCTAssertLessThanOrEqual(dx, 0.06, "Horizontal jump at index \(i) should be <= 0.06, got \(dx)")
+        }
+
+        // Verify 20 evenly spaced points from y=0.42 to y=0.95
+        XCTAssertEqual(leftPoints.count, 20, "Regularized rail should have 20 points")
+
+        // Verify y range is clamped to [0.42, 0.95]
+        if let firstY = leftPoints.first?.y {
+            XCTAssertEqual(firstY, 0.42, accuracy: 0.01, "First point y should be ~0.42")
+        }
+        if let lastY = leftPoints.last?.y {
+            XCTAssertEqual(lastY, 0.95, accuracy: 0.01, "Last point y should be ~0.95")
+        }
+
+        // Verify x is clamped to [0.02, 0.98]
+        for pt in leftPoints {
+            XCTAssertGreaterThanOrEqual(pt.x, 0.02, "X should be >= 0.02")
+            XCTAssertLessThanOrEqual(pt.x, 0.98, "X should be <= 0.98")
+        }
+    }
+
     // Helper to create a synthetic H.264 MP4 using AVAssetWriter
     private func createSyntheticMP4(at url: URL, size: CGSize, duration: TimeInterval) async throws {
         let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)

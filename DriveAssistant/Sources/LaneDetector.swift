@@ -552,14 +552,91 @@ final class LaneDetector: ObservableObject {
             }
         }
 
-        // Select best candidate per side: highest valid anchor count
-        let bestLeft = leftCandidates.max(by: { $0.validAnchors < $1.validAnchors })
-        let bestRight = rightCandidates.max(by: { $0.validAnchors < $1.validAnchors })
+        // Select innermost ego-lane rails (closest to ego center 0.50), not outer curb rails
+        // bestLeft: among leftCandidates (meanX < 0.50 && bottomX < 0.52), pick candidate closest to ego center (max bottomX)
+        // If within 0.03 of each other in bottomX, fallback to validAnchors
+        let bestLeft: LaneCandidate?
+        if let maxBottomXLeft = leftCandidates.max(by: { $0.bottomX < $1.bottomX })?.bottomX {
+            let innermostCandidates = leftCandidates.filter { abs($0.bottomX - maxBottomXLeft) <= 0.03 }
+            bestLeft = innermostCandidates.max(by: { $0.validAnchors < $1.validAnchors })
+        } else {
+            bestLeft = nil
+        }
 
-        // Log per-channel anchor counts for diagnostics
-        logger.info("UFLDv2 anchors: ch0=\(channelAnchorCounts[0] ?? 0) ch1=\(channelAnchorCounts[1] ?? 0) ch2=\(channelAnchorCounts[2] ?? 0) ch3=\(channelAnchorCounts[3] ?? 0) | leftCandidates=\(leftCandidates.count) rightCandidates=\(rightCandidates.count) | selectedLeft=\(bestLeft?.channel ?? -1)(\(bestLeft?.validAnchors ?? 0)) selectedRight=\(bestRight?.channel ?? -1)(\(bestRight?.validAnchors ?? 0))")
+        // bestRight: among rightCandidates (meanX > 0.50 && bottomX > 0.48), pick candidate closest to ego center (min bottomX)
+        let bestRight: LaneCandidate?
+        if let minBottomXRight = rightCandidates.min(by: { $0.bottomX < $1.bottomX })?.bottomX {
+            let innermostCandidates = rightCandidates.filter { abs($0.bottomX - minBottomXRight) <= 0.03 }
+            bestRight = innermostCandidates.max(by: { $0.validAnchors < $1.validAnchors })
+        } else {
+            bestRight = nil
+        }
 
-        return (bestLeft?.points, bestRight?.points)
+        // Regularize selected rails to eliminate zig-zag anchor artifacts
+        let regularizedLeft = bestLeft.map { regularizeLaneRail($0.points) } ?? nil
+        let regularizedRight = bestRight.map { regularizeLaneRail($0.points) } ?? nil
+
+        // Log per-channel anchor counts + selected rail bottomX for diagnostics
+        logger.info("UFLDv2 anchors: ch0=\(channelAnchorCounts[0] ?? 0) ch1=\(channelAnchorCounts[1] ?? 0) ch2=\(channelAnchorCounts[2] ?? 0) ch3=\(channelAnchorCounts[3] ?? 0) | leftCandidates=\(leftCandidates.count) rightCandidates=\(rightCandidates.count) | selectedLeft=\(bestLeft?.channel ?? -1)(bottomX=\(String(format: "%.3f", bestLeft?.bottomX ?? 0))) selectedRight=\(bestRight?.channel ?? -1)(bottomX=\(String(format: "%.3f", bestRight?.bottomX ?? 0)))")
+
+        return (regularizedLeft, regularizedRight)
+    }
+
+    /// Filter horizontal outlier spikes and fit smooth least-squares line, resample 20 points from y=max(0.42,minY) to y=min(0.95,maxY)
+    internal func regularizeLaneRail(_ rawPoints: [CGPoint]) -> [CGPoint]? {
+        guard rawPoints.count >= 4 else { return nil }
+
+        // Sort by y ascending (top to bottom)
+        let sorted = rawPoints.sorted { $0.y < $1.y }
+
+        // Filter horizontal outlier spikes: |x[i] - x[i-1]| > 0.06
+        var filtered: [CGPoint] = []
+        for (i, pt) in sorted.enumerated() {
+            if i == 0 {
+                filtered.append(pt)
+            } else {
+                let prevX = filtered.last!.x
+                if abs(pt.x - prevX) <= 0.06 {
+                    filtered.append(pt)
+                } else {
+                    // Spike detected: interpolate between prev and next valid
+                    filtered.append(CGPoint(x: prevX, y: pt.y))
+                }
+            }
+        }
+        guard filtered.count >= 4 else { return nil }
+
+        // Fit least-squares line x = m*y + c
+        var sumY = 0.0, sumY2 = 0.0
+        var sumX = 0.0, sumXY = 0.0
+        for pt in filtered {
+            sumY += pt.y
+            sumY2 += pt.y * pt.y
+            sumX += pt.x
+            sumXY += pt.x * pt.y
+        }
+        let n = Double(filtered.count)
+        let denom = n * sumY2 - sumY * sumY
+        guard abs(denom) > 1e-10 else { return nil }
+
+        let slope = (n * sumXY - sumX * sumY) / denom
+        let intercept = (sumX * sumY2 - sumY * sumXY) / denom
+
+        // Resample 20 evenly spaced points from y = max(0.42, minY) to y = min(0.95, maxY)
+        let minY = filtered.map { $0.y }.min() ?? 0.42
+        let maxY = filtered.map { $0.y }.max() ?? 0.95
+        let startY = max(0.42, minY)
+        let endY = min(0.95, maxY)
+        let steps = 20
+
+        var regularized: [CGPoint] = []
+        for i in 0..<steps {
+            let y = startY + (endY - startY) * Double(i) / Double(steps - 1)
+            let x = slope * y + intercept
+            let clampedX = max(0.02, min(0.98, x))
+            regularized.append(CGPoint(x: clampedX, y: y))
+        }
+        return regularized
     }
 
     private func calculateROICropRect(imageExtent: CGRect) -> CGRect {
