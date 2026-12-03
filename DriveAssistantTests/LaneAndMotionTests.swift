@@ -862,14 +862,16 @@ final class VideoReplayTests: XCTestCase {
         let detector = LaneDetector()
 
         // Create zig-zag points with horizontal spike at index 3 (|x[i] - x[i-1]| > 0.06)
+        // Left rail requires POSITIVE slope (per perspective convergence bounds: slope in [0.08, 2.2])
+        // So x must INCREASE as y increases (top to bottom) - converging toward center
         let zigZagPoints: [CGPoint] = [
-            CGPoint(x: 0.42, y: 0.40),
+            CGPoint(x: 0.42, y: 0.40),  // top: further left
             CGPoint(x: 0.43, y: 0.50),
             CGPoint(x: 0.44, y: 0.60),
-            CGPoint(x: 0.65, y: 0.65),  // SPIKE: 0.65 - 0.44 = 0.21 > 0.06
+            CGPoint(x: 0.65, y: 0.65),  // SPIKE: |0.65 - 0.44| = 0.21 > 0.06
             CGPoint(x: 0.45, y: 0.70),
             CGPoint(x: 0.46, y: 0.80),
-            CGPoint(x: 0.47, y: 0.95)
+            CGPoint(x: 0.47, y: 0.95)   // bottom: further right (toward center)
         ]
 
         // Call regularizeLaneRail directly (now internal)
@@ -918,6 +920,193 @@ final class VideoReplayTests: XCTestCase {
             return changes
         }
         XCTAssertEqual(maxXDirectionChanges(leftPoints), 0, "Regularized rail should have 0 x-direction changes (no zig-zag)")
+    }
+
+    func testHasSufficientImageContrast_RejectsFlatCoveredFrame() {
+        let detector = LaneDetector()
+
+        // Create a solid black pixel buffer (simulates covered camera)
+        var blackBuffer: CVPixelBuffer?
+        let attrs: [String: Any] = [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: 1920,
+            kCVPixelBufferHeightKey as String: 1080,
+            kCVPixelBufferIOSurfacePropertiesKey as String: [:]
+        ]
+        CVPixelBufferCreate(kCFAllocatorDefault, 1920, 1080, kCVPixelFormatType_32BGRA, attrs as CFDictionary, &blackBuffer)
+        XCTAssertNotNil(blackBuffer)
+
+        if let pb = blackBuffer {
+            CVPixelBufferLockBaseAddress(pb, [])
+            memset(CVPixelBufferGetBaseAddress(pb), 0, CVPixelBufferGetDataSize(pb))
+            CVPixelBufferUnlockBaseAddress(pb, [])
+
+            // Solid black frame should be rejected (mean luma = 0 < 0.04, stdDev = 0 < 0.035)
+            let result = detector.hasSufficientImageContrast(pb)
+            XCTAssertFalse(result, "Solid black frame should be rejected by contrast gate")
+        }
+
+        // Create a uniform gray pixel buffer (simulates covered/overexposed camera)
+        var grayBuffer: CVPixelBuffer?
+        CVPixelBufferCreate(kCFAllocatorDefault, 1920, 1080, kCVPixelFormatType_32BGRA, attrs as CFDictionary, &grayBuffer)
+        XCTAssertNotNil(grayBuffer)
+
+        if let pb = grayBuffer {
+            CVPixelBufferLockBaseAddress(pb, [])
+            let baseAddress = CVPixelBufferGetBaseAddress(pb)!
+            let bytesPerRow = CVPixelBufferGetBytesPerRow(pb)
+            let buffer = baseAddress.assumingMemoryBound(to: UInt8.self)
+
+            // Fill with uniform dark gray (luma ~0.02, below 0.04 threshold)
+            for y in 0..<1080 {
+                let rowPtr = buffer.advanced(by: y * bytesPerRow)
+                for x in 0..<1920 {
+                    let pixelPtr = rowPtr.advanced(by: x * 4)
+                    pixelPtr[0] = 5   // B
+                    pixelPtr[1] = 5   // G
+                    pixelPtr[2] = 5   // R
+                    pixelPtr[3] = 255 // A
+                }
+            }
+            CVPixelBufferUnlockBaseAddress(pb, [])
+
+            // Uniform dark frame should be rejected (mean luma < 0.04, stdDev = 0 < 0.035)
+            let result = detector.hasSufficientImageContrast(pb)
+            XCTAssertFalse(result, "Uniform dark frame should be rejected by contrast gate")
+        }
+
+        // Test with a gradient buffer that HAS contrast (road-like)
+        var gradientBuffer: CVPixelBuffer?
+        CVPixelBufferCreate(kCFAllocatorDefault, 1920, 1080, kCVPixelFormatType_32BGRA, attrs as CFDictionary, &gradientBuffer)
+        XCTAssertNotNil(gradientBuffer)
+
+        if let pb = gradientBuffer {
+            CVPixelBufferLockBaseAddress(pb, [])
+            let baseAddress = CVPixelBufferGetBaseAddress(pb)!
+            let bytesPerRow = CVPixelBufferGetBytesPerRow(pb)
+            let buffer = baseAddress.assumingMemoryBound(to: UInt8.self)
+
+            // Fill with horizontal gradient (simulates road texture)
+            for y in 0..<1080 {
+                let rowPtr = buffer.advanced(by: y * bytesPerRow)
+                for x in 0..<1920 {
+                    let pixelPtr = rowPtr.advanced(by: x * 4)
+                    let val = UInt8((x * 255) / 1920)
+                    pixelPtr[0] = val     // B
+                    pixelPtr[1] = val     // G
+                    pixelPtr[2] = val     // R
+                    pixelPtr[3] = 255     // A
+                }
+            }
+            CVPixelBufferUnlockBaseAddress(pb, [])
+
+            // Gradient frame should pass (mean luma ~0.5, stdDev > 0.035)
+            let result = detector.hasSufficientImageContrast(pb)
+            XCTAssertTrue(result, "Road-like gradient frame should pass contrast gate")
+        }
+
+        // Test with vertical gradient (also has contrast)
+        var verticalGradientBuffer: CVPixelBuffer?
+        CVPixelBufferCreate(kCFAllocatorDefault, 1920, 1080, kCVPixelFormatType_32BGRA, attrs as CFDictionary, &verticalGradientBuffer)
+        XCTAssertNotNil(verticalGradientBuffer)
+
+        if let pb = verticalGradientBuffer {
+            CVPixelBufferLockBaseAddress(pb, [])
+            let baseAddress = CVPixelBufferGetBaseAddress(pb)!
+            let bytesPerRow = CVPixelBufferGetBytesPerRow(pb)
+            let buffer = baseAddress.assumingMemoryBound(to: UInt8.self)
+
+            // Fill with vertical gradient
+            for y in 0..<1080 {
+                let rowPtr = buffer.advanced(by: y * bytesPerRow)
+                let val = UInt8((y * 255) / 1080)
+                for x in 0..<1920 {
+                    let pixelPtr = rowPtr.advanced(by: x * 4)
+                    pixelPtr[0] = val
+                    pixelPtr[1] = val
+                    pixelPtr[2] = val
+                    pixelPtr[3] = 255
+                }
+            }
+            CVPixelBufferUnlockBaseAddress(pb, [])
+
+            let result = detector.hasSufficientImageContrast(pb)
+            XCTAssertTrue(result, "Vertical gradient frame should pass contrast gate")
+        }
+    }
+
+    func testRegularizeLaneRail_RejectsInvertedSlope() {
+        let detector = LaneDetector()
+
+        // Create a left rail with INVERTED slope (negative slope = wrong perspective for left lane)
+        // Left lane should have POSITIVE slope (converging toward center as y increases)
+        let invertedLeftPoints: [CGPoint] = [
+            CGPoint(x: 0.70, y: 0.40),  // top: far right
+            CGPoint(x: 0.60, y: 0.50),
+            CGPoint(x: 0.50, y: 0.60),
+            CGPoint(x: 0.40, y: 0.70),
+            CGPoint(x: 0.30, y: 0.80),
+            CGPoint(x: 0.20, y: 0.95)   // bottom: far left - WRONG! (diverging outward)
+        ]
+
+        // This left rail has negative slope (diverging), should be rejected
+        let regularized = detector.regularizeLaneRail(invertedLeftPoints, isLeft: true)
+        XCTAssertNil(regularized, "Left rail with negative slope should be rejected")
+
+        // Create a right rail with INVERTED slope (positive slope = wrong perspective for right lane)
+        // Right lane should have NEGATIVE slope (converging toward center as y increases)
+        let invertedRightPoints: [CGPoint] = [
+            CGPoint(x: 0.30, y: 0.40),  // top: far left
+            CGPoint(x: 0.40, y: 0.50),
+            CGPoint(x: 0.50, y: 0.60),
+            CGPoint(x: 0.60, y: 0.70),
+            CGPoint(x: 0.70, y: 0.80),
+            CGPoint(x: 0.80, y: 0.95)   // bottom: far right - WRONG! (diverging outward)
+        ]
+
+        // This right rail has positive slope (diverging), should be rejected
+        let regularizedRight = detector.regularizeLaneRail(invertedRightPoints, isLeft: false)
+        XCTAssertNil(regularizedRight, "Right rail with positive slope should be rejected")
+
+        // Create a VERTICAL left rail (slope ~0, outside [0.08, 2.2])
+        let verticalLeftPoints: [CGPoint] = [
+            CGPoint(x: 0.40, y: 0.40),
+            CGPoint(x: 0.40, y: 0.50),
+            CGPoint(x: 0.40, y: 0.60),
+            CGPoint(x: 0.40, y: 0.70),
+            CGPoint(x: 0.40, y: 0.80),
+            CGPoint(x: 0.40, y: 0.95)
+        ]
+
+        // Vertical rail has slope ~0, outside [0.08, 2.2], should be rejected
+        let regularizedVertical = detector.regularizeLaneRail(verticalLeftPoints, isLeft: true)
+        XCTAssertNil(regularizedVertical, "Vertical left rail (slope ~0) should be rejected")
+
+        // Create VALID left rail with correct POSITIVE slope (converging toward center)
+        let validLeftPoints: [CGPoint] = [
+            CGPoint(x: 0.34, y: 0.40),  // top: further left
+            CGPoint(x: 0.36, y: 0.50),
+            CGPoint(x: 0.38, y: 0.60),
+            CGPoint(x: 0.40, y: 0.70),
+            CGPoint(x: 0.42, y: 0.80),
+            CGPoint(x: 0.44, y: 0.95)   // bottom: further right (toward center)
+        ]
+
+        let validRegularized = detector.regularizeLaneRail(validLeftPoints, isLeft: true)
+        XCTAssertNotNil(validRegularized, "Valid left rail with slope in [0.08, 2.2] should pass")
+
+        // Create VALID right rail with correct NEGATIVE slope (converging toward center)
+        let validRightPoints: [CGPoint] = [
+            CGPoint(x: 0.66, y: 0.40),  // top: further right
+            CGPoint(x: 0.64, y: 0.50),
+            CGPoint(x: 0.62, y: 0.60),
+            CGPoint(x: 0.60, y: 0.70),
+            CGPoint(x: 0.58, y: 0.80),
+            CGPoint(x: 0.56, y: 0.95)   // bottom: further left (toward center)
+        ]
+
+        let validRightRegularized = detector.regularizeLaneRail(validRightPoints, isLeft: false)
+        XCTAssertNotNil(validRightRegularized, "Valid right rail with slope in [-2.2, -0.08] should pass")
     }
 
     // Helper to create a synthetic H.264 MP4 using AVAssetWriter

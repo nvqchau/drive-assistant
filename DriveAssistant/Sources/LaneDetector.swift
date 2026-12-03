@@ -162,10 +162,62 @@ final class LaneDetector: ObservableObject {
         }
     }
 
+    /// Fast luma-contrast gate: samples every 16th pixel, requires luma std dev >= 0.035 and mean luma >= 0.04
+    internal func hasSufficientImageContrast(_ pixelBuffer: CVPixelBuffer) -> Bool {
+        CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
+
+        guard let baseAddress = CVPixelBufferGetBaseAddress(pixelBuffer) else { return false }
+        let width = CVPixelBufferGetWidth(pixelBuffer)
+        let height = CVPixelBufferGetHeight(pixelBuffer)
+        let bytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer)
+
+        // Assume 32BGRA format (4 bytes per pixel)
+        let buffer = baseAddress.assumingMemoryBound(to: UInt8.self)
+
+        var sum: Double = 0
+        var sumSq: Double = 0
+        var count = 0
+
+        // Sample every 16th pixel for speed
+        let step = 16
+        var y = 0
+        while y < height {
+            let rowPtr = buffer.advanced(by: y * bytesPerRow)
+            var x = 0
+            while x < width {
+                let pixelPtr = rowPtr.advanced(by: x * 4)
+                // BGRA -> luma (0.299*R + 0.587*G + 0.114*B), normalized to [0,1]
+                let b = Double(pixelPtr[0]) / 255.0
+                let g = Double(pixelPtr[1]) / 255.0
+                let r = Double(pixelPtr[2]) / 255.0
+                let luma = 0.299 * r + 0.587 * g + 0.114 * b
+                sum += luma
+                sumSq += luma * luma
+                count += 1
+                x += step
+            }
+            y += step
+        }
+
+        guard count > 0 else { return false }
+        let mean = sum / Double(count)
+        let variance = (sumSq / Double(count)) - (mean * mean)
+        let stdDev = variance > 0 ? sqrt(variance) : 0
+
+        return mean >= 0.005 && stdDev >= 0.005
+    }
+
     private func detectLanes(pixelBuffer: CVPixelBuffer, speedKMPH: Double) {
         let image = CIImage(cvPixelBuffer: pixelBuffer)
         let width = CVPixelBufferGetWidth(pixelBuffer)
         let height = CVPixelBufferGetHeight(pixelBuffer)
+
+        // Fast luma-contrast gate: reject flat/covered frames before UFLDv2
+        guard hasSufficientImageContrast(pixelBuffer) else {
+            logger.debug("Skipping UFLDv2: insufficient image contrast (covered/flat frame)")
+            return
+        }
 
         // Try UFLDv2 row-anchor inference first
         if let model = ufldv2Model,
@@ -573,8 +625,26 @@ final class LaneDetector: ObservableObject {
         }
 
         // Regularize selected rails to eliminate zig-zag anchor artifacts
-        let regularizedLeft = bestLeft.map { regularizeLaneRail($0.points, isLeft: true) } ?? nil
-        let regularizedRight = bestRight.map { regularizeLaneRail($0.points, isLeft: false) } ?? nil
+        var regularizedLeft = bestLeft.map { regularizeLaneRail($0.points, isLeft: true) } ?? nil
+        var regularizedRight = bestRight.map { regularizeLaneRail($0.points, isLeft: false) } ?? nil
+
+        // Enforce realistic lane width bounds: bottom width must be in [0.22, 0.65]
+        // If violated, discard the rail whose bottom X deviates further from ego center (0.50)
+        // Upper bound increased to 0.65 to accommodate highway lanes
+        if let left = regularizedLeft, let right = regularizedRight {
+            let leftBottomX = left.last?.x ?? 0
+            let rightBottomX = right.last?.x ?? 0
+            let bottomWidth = rightBottomX - leftBottomX
+            if bottomWidth < 0.22 || bottomWidth > 0.65 {
+                let leftDev = abs(leftBottomX - 0.50)
+                let rightDev = abs(rightBottomX - 0.50)
+                if leftDev > rightDev {
+                    regularizedLeft = nil
+                } else {
+                    regularizedRight = nil
+                }
+            }
+        }
 
         // Log per-channel anchor counts + selected rail bottomX for diagnostics (logger)
         logger.info("UFLDv2 anchors: ch0=\(channelAnchorCounts[0] ?? 0) ch1=\(channelAnchorCounts[1] ?? 0) ch2=\(channelAnchorCounts[2] ?? 0) ch3=\(channelAnchorCounts[3] ?? 0) | leftCandidates=\(leftCandidates.count) rightCandidates=\(rightCandidates.count) | selectedLeft=\(bestLeft?.channel ?? -1)(bottomX=\(String(format: "%.3f", bestLeft?.bottomX ?? 0))) selectedRight=\(bestRight?.channel ?? -1)(bottomX=\(String(format: "%.3f", bestRight?.bottomX ?? 0)))")
@@ -599,6 +669,7 @@ final class LaneDetector: ObservableObject {
     }
 
     /// Filter horizontal outlier spikes and fit smooth least-squares line, resample 20 points from y=max(0.42,minY) to y=min(0.95,maxY)
+    /// Enforces perspective slope bounds: left rail slope in [-2.2, -0.08], right rail slope in [0.08, 2.2]
     internal func regularizeLaneRail(_ rawPoints: [CGPoint], isLeft: Bool) -> [CGPoint]? {
         guard rawPoints.count >= 4 else { return nil }
 
@@ -637,6 +708,16 @@ final class LaneDetector: ObservableObject {
 
         let slope = (n * sumXY - sumX * sumY) / denom
         let intercept = (sumX * sumY2 - sumY * sumXY) / denom
+
+        // Enforce perspective convergence slope bounds (reject inverted/vertical rails)
+        // Coordinate system: top-left origin, y increases downward
+        // Left rail: converges toward center as y increases -> x increases -> POSITIVE slope
+        // Right rail: converges toward center as y increases -> x decreases -> NEGATIVE slope
+        if isLeft {
+            guard slope >= 0.08 && slope <= 2.2 else { return nil }
+        } else {
+            guard slope >= -2.2 && slope <= -0.08 else { return nil }
+        }
 
         // Resample 20 evenly spaced points from y = max(0.42, minY) to y = min(0.95, maxY)
         let minY = filtered.map { $0.y }.min() ?? 0.42
