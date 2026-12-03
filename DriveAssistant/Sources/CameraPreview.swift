@@ -12,6 +12,7 @@ struct CameraPreview: UIViewRepresentable {
 
     func updateUIView(_ view: PreviewView, context: Context) {
         view.updatePreviewLayout()
+        view.updateReplayState()
     }
 }
 
@@ -98,29 +99,34 @@ final class PreviewView: UIView {
         videoPlayerLayer = nil
     }
 
-    private func updateReplayState() {
+    func updateReplayState() {
         let shouldShowReplay = camera.isReplayingVideo && camera.replayPlayer != nil
-        guard shouldShowReplay != isShowingReplay else { return }
+        let playerChanged = videoPlayerLayer?.player !== camera.replayPlayer
+        guard shouldShowReplay != isShowingReplay || playerChanged else { return }
         isShowingReplay = shouldShowReplay
 
         if shouldShowReplay {
-            // Hide capture preview layer
-            previewLayer?.isHidden = true
-
-            // Create and add video player layer
+            // Keep capture preview layer visible (it IS self.layer); just add video player layer on top
             if let player = camera.replayPlayer {
-                let playerLayer = AVPlayerLayer(player: player)
-                playerLayer.videoGravity = AVLayerVideoGravity.resizeAspectFill
-                playerLayer.frame = bounds
-                layer.addSublayer(playerLayer)
-                videoPlayerLayer = playerLayer
-                logger.info("Video replay layer added; bounds=\(self.bounds.debugDescription, privacy: .public)")
+                // Reuse existing layer if player is same, otherwise replace
+                if playerChanged {
+                    videoPlayerLayer?.removeFromSuperlayer()
+                    let playerLayer = AVPlayerLayer(player: player)
+                    playerLayer.videoGravity = AVLayerVideoGravity.resizeAspectFill
+                    playerLayer.frame = bounds
+                    layer.addSublayer(playerLayer)
+                    videoPlayerLayer = playerLayer
+                    logger.info("Video replay layer added; bounds=\(self.bounds.debugDescription, privacy: .public)")
+                } else if videoPlayerLayer == nil {
+                    let playerLayer = AVPlayerLayer(player: player)
+                    playerLayer.videoGravity = AVLayerVideoGravity.resizeAspectFill
+                    playerLayer.frame = bounds
+                    layer.addSublayer(playerLayer)
+                    videoPlayerLayer = playerLayer
+                }
             }
         } else {
-            // Show capture preview layer
-            previewLayer?.isHidden = false
-
-            // Remove video player layer
+            // Remove video player layer; live camera previewLayer (self.layer) remains visible
             videoPlayerLayer?.removeFromSuperlayer()
             videoPlayerLayer = nil
             logger.info("Video replay layer removed; live camera restored")
@@ -146,5 +152,8 @@ final class PreviewView: UIView {
         // Also update video player layer frame
         videoPlayerLayer?.frame = bounds
         videoPlayerLayer?.videoGravity = AVLayerVideoGravity.resizeAspectFill
+
+        // Ensure replay state is in sync (handles bounds changes before player layer exists)
+        updateReplayState()
     }
 }
