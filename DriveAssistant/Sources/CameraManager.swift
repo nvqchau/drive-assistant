@@ -361,6 +361,7 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
             NotificationCenter.default.post(name: .init("CameraReplayStateChanged"), object: self)
         }
         self.logger.info("Video replay started at 15 FPS")
+        Task { await diagnostics?.record(type: "video_replay_started", details: "filename=\(url.lastPathComponent)") }
     }
 
     func stopVideoReplay() {
@@ -370,6 +371,7 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
             self.isReplayingVideo = false
             NotificationCenter.default.post(name: .init("CameraReplayStateChanged"), object: self)
         }
+        Task { await diagnostics?.record(type: "video_replay_stopped", details: "") }
         start()
     }
 

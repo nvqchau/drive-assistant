@@ -63,6 +63,9 @@ final class LaneDetector: ObservableObject {
     private var lastDynamicMode = false
     private var lastModeChangeTime: TimeInterval = 0
     private var lastLaneDebugLogTime: TimeInterval = 0  // periodic ldws_debug logging every 2.0s
+    private var lastUFLDv2DetailLogTime: TimeInterval = 0  // throttled UFLDv2 detail log (1.0s)
+    private var lastMeanLuma: Double = 0
+    private var lastLumaStdDev: Double = 0
 
     // Thread-safety lock for config accessed from main thread (setROIOffset, setLDWSEnabled, setMinSpeedForDepartureAlert)
     // and background queue (detectLanes, checkLaneDeparture)
@@ -162,12 +165,13 @@ final class LaneDetector: ObservableObject {
         }
     }
 
-    /// Fast luma-contrast gate: samples every 16th pixel, requires luma std dev >= 0.035 and mean luma >= 0.04
-    internal func hasSufficientImageContrast(_ pixelBuffer: CVPixelBuffer) -> Bool {
+    /// Fast luma-contrast gate: samples every 16th pixel, requires luma std dev >= 0.005 and mean luma >= 0.005
+    /// Returns (passed: Bool, meanLuma: Double, lumaStdDev: Double)
+    internal func hasSufficientImageContrast(_ pixelBuffer: CVPixelBuffer) -> (Bool, Double, Double) {
         CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
 
-        guard let baseAddress = CVPixelBufferGetBaseAddress(pixelBuffer) else { return false }
+        guard let baseAddress = CVPixelBufferGetBaseAddress(pixelBuffer) else { return (false, 0, 0) }
         let width = CVPixelBufferGetWidth(pixelBuffer)
         let height = CVPixelBufferGetHeight(pixelBuffer)
         let bytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer)
@@ -200,12 +204,12 @@ final class LaneDetector: ObservableObject {
             y += step
         }
 
-        guard count > 0 else { return false }
+        guard count > 0 else { return (false, 0, 0) }
         let mean = sum / Double(count)
         let variance = (sumSq / Double(count)) - (mean * mean)
         let stdDev = variance > 0 ? sqrt(variance) : 0
 
-        return mean >= 0.005 && stdDev >= 0.005
+        return (mean >= 0.005 && stdDev >= 0.005, mean, stdDev)
     }
 
     private func detectLanes(pixelBuffer: CVPixelBuffer, speedKMPH: Double) {
@@ -214,10 +218,23 @@ final class LaneDetector: ObservableObject {
         let height = CVPixelBufferGetHeight(pixelBuffer)
 
         // Fast luma-contrast gate: reject flat/covered frames before UFLDv2
-        guard hasSufficientImageContrast(pixelBuffer) else {
+        let (contrastPassed, meanLuma, lumaStdDev) = hasSufficientImageContrast(pixelBuffer)
+        guard contrastPassed else {
             logger.debug("Skipping UFLDv2: insufficient image contrast (covered/flat frame)")
+            lastMeanLuma = meanLuma
+            lastLumaStdDev = lumaStdDev
+            let now = CACurrentMediaTime()
+            if now - lastUFLDv2DetailLogTime >= 1.0 {
+                lastUFLDv2DetailLogTime = now
+                Task { [weak self] in
+                    await self?.diagnostics?.record(type: "ldws_debug",
+                        details: "skip=low_contrast meanLuma=\(String(format: "%.4f", meanLuma)) lumaStd=\(String(format: "%.4f", lumaStdDev))")
+                }
+            }
             return
         }
+        lastMeanLuma = meanLuma
+        lastLumaStdDev = lumaStdDev
 
         // Try UFLDv2 row-anchor inference first
         if let model = ufldv2Model,
@@ -628,14 +645,32 @@ final class LaneDetector: ObservableObject {
         var regularizedLeft = bestLeft.map { regularizeLaneRail($0.points, isLeft: true) } ?? nil
         var regularizedRight = bestRight.map { regularizeLaneRail($0.points, isLeft: false) } ?? nil
 
+        // Track guard rejection reasons for diagnostics
+        var guardReasons: [String] = []
+        var leftSlopeRejected = false
+        var rightSlopeRejected = false
+
+        // Check if regularizeLaneRail rejected due to slope (it returns nil for invalid slope)
+        if bestLeft != nil && regularizedLeft == nil {
+            guardReasons.append("guard=slope_rejected")
+            leftSlopeRejected = true
+        }
+        if bestRight != nil && regularizedRight == nil {
+            guardReasons.append("guard=slope_rejected")
+            rightSlopeRejected = true
+        }
+
         // Enforce realistic lane width bounds: bottom width must be in [0.22, 0.65]
         // If violated, discard the rail whose bottom X deviates further from ego center (0.50)
         // Upper bound increased to 0.65 to accommodate highway lanes
+        var widthRejected = false
         if let left = regularizedLeft, let right = regularizedRight {
             let leftBottomX = left.last?.x ?? 0
             let rightBottomX = right.last?.x ?? 0
             let bottomWidth = rightBottomX - leftBottomX
             if bottomWidth < 0.22 || bottomWidth > 0.65 {
+                widthRejected = true
+                guardReasons.append("guard=width_rejected")
                 let leftDev = abs(leftBottomX - 0.50)
                 let rightDev = abs(rightBottomX - 0.50)
                 if leftDev > rightDev {
@@ -646,24 +681,29 @@ final class LaneDetector: ObservableObject {
             }
         }
 
+        // Throttled detailed ldws_debug logging (1.0s) with luma stats and guard reasons
+        let now = CACurrentMediaTime()
+        if now - lastUFLDv2DetailLogTime >= 1.0 {
+            lastUFLDv2DetailLogTime = now
+            let ch0 = channelAnchorCounts[0] ?? 0
+            let ch1 = channelAnchorCounts[1] ?? 0
+            let ch2 = channelAnchorCounts[2] ?? 0
+            let ch3 = channelAnchorCounts[3] ?? 0
+            let leftCh = bestLeft?.channel ?? -1
+            let leftBX = bestLeft?.bottomX ?? 0
+            let rightCh = bestRight?.channel ?? -1
+            let rightBX = bestRight?.bottomX ?? 0
+            let leftCount = leftCandidates.count
+            let rightCount = rightCandidates.count
+            let guardStr = guardReasons.isEmpty ? "none" : guardReasons.joined(separator: ",")
+            Task { [weak self] in
+                await self?.diagnostics?.record(type: "ldws_debug",
+                    details: "ch0=\(ch0) ch1=\(ch1) ch2=\(ch2) ch3=\(ch3) leftC=\(leftCount) rightC=\(rightCount) L=\(leftCh)(\(String(format: "%.3f", leftBX))) R=\(rightCh)(\(String(format: "%.3f", rightBX))) meanLuma=\(String(format: "%.4f", self?.lastMeanLuma ?? 0)) lumaStd=\(String(format: "%.4f", self?.lastLumaStdDev ?? 0)) \(guardStr)")
+            }
+        }
+
         // Log per-channel anchor counts + selected rail bottomX for diagnostics (logger)
         logger.info("UFLDv2 anchors: ch0=\(channelAnchorCounts[0] ?? 0) ch1=\(channelAnchorCounts[1] ?? 0) ch2=\(channelAnchorCounts[2] ?? 0) ch3=\(channelAnchorCounts[3] ?? 0) | leftCandidates=\(leftCandidates.count) rightCandidates=\(rightCandidates.count) | selectedLeft=\(bestLeft?.channel ?? -1)(bottomX=\(String(format: "%.3f", bestLeft?.bottomX ?? 0))) selectedRight=\(bestRight?.channel ?? -1)(bottomX=\(String(format: "%.3f", bestRight?.bottomX ?? 0)))")
-
-        // Emit rich ldws_debug to DiagnosticsLogStore
-        let ch0 = channelAnchorCounts[0] ?? 0
-        let ch1 = channelAnchorCounts[1] ?? 0
-        let ch2 = channelAnchorCounts[2] ?? 0
-        let ch3 = channelAnchorCounts[3] ?? 0
-        let leftCh = bestLeft?.channel ?? -1
-        let leftBX = bestLeft?.bottomX ?? 0
-        let rightCh = bestRight?.channel ?? -1
-        let rightBX = bestRight?.bottomX ?? 0
-        let leftCount = leftCandidates.count
-        let rightCount = rightCandidates.count
-        Task { [weak self] in
-            await self?.diagnostics?.record(type: "ldws_debug",
-                details: "ch0=\(ch0) ch1=\(ch1) ch2=\(ch2) ch3=\(ch3) leftC=\(leftCount) rightC=\(rightCount) L=\(leftCh)(\(String(format: "%.3f", leftBX))) R=\(rightCh)(\(String(format: "%.3f", rightBX)))")
-        }
 
         return (regularizedLeft, regularizedRight)
     }

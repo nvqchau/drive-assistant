@@ -941,9 +941,9 @@ final class VideoReplayTests: XCTestCase {
             memset(CVPixelBufferGetBaseAddress(pb), 0, CVPixelBufferGetDataSize(pb))
             CVPixelBufferUnlockBaseAddress(pb, [])
 
-            // Solid black frame should be rejected (mean luma = 0 < 0.04, stdDev = 0 < 0.035)
-            let result = detector.hasSufficientImageContrast(pb)
-            XCTAssertFalse(result, "Solid black frame should be rejected by contrast gate")
+            // Solid black frame should be rejected (mean luma = 0 < 0.005, stdDev = 0 < 0.005)
+            let (passed, _, _) = detector.hasSufficientImageContrast(pb)
+            XCTAssertFalse(passed, "Solid black frame should be rejected by contrast gate")
         }
 
         // Create a uniform gray pixel buffer (simulates covered/overexposed camera)
@@ -970,9 +970,9 @@ final class VideoReplayTests: XCTestCase {
             }
             CVPixelBufferUnlockBaseAddress(pb, [])
 
-            // Uniform dark frame should be rejected (mean luma < 0.04, stdDev = 0 < 0.035)
-            let result = detector.hasSufficientImageContrast(pb)
-            XCTAssertFalse(result, "Uniform dark frame should be rejected by contrast gate")
+            // Uniform dark frame should be rejected (mean luma < 0.005, stdDev = 0 < 0.005)
+            let (passed, _, _) = detector.hasSufficientImageContrast(pb)
+            XCTAssertFalse(passed, "Uniform dark frame should be rejected by contrast gate")
         }
 
         // Test with a gradient buffer that HAS contrast (road-like)
@@ -1000,9 +1000,9 @@ final class VideoReplayTests: XCTestCase {
             }
             CVPixelBufferUnlockBaseAddress(pb, [])
 
-            // Gradient frame should pass (mean luma ~0.5, stdDev > 0.035)
-            let result = detector.hasSufficientImageContrast(pb)
-            XCTAssertTrue(result, "Road-like gradient frame should pass contrast gate")
+            // Gradient frame should pass (mean luma ~0.5, stdDev > 0.005)
+            let (passed, _, _) = detector.hasSufficientImageContrast(pb)
+            XCTAssertTrue(passed, "Road-like gradient frame should pass contrast gate")
         }
 
         // Test with vertical gradient (also has contrast)
@@ -1030,8 +1030,8 @@ final class VideoReplayTests: XCTestCase {
             }
             CVPixelBufferUnlockBaseAddress(pb, [])
 
-            let result = detector.hasSufficientImageContrast(pb)
-            XCTAssertTrue(result, "Vertical gradient frame should pass contrast gate")
+            let (passed, _, _) = detector.hasSufficientImageContrast(pb)
+            XCTAssertTrue(passed, "Vertical gradient frame should pass contrast gate")
         }
     }
 

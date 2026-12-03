@@ -579,7 +579,7 @@ final class DriveAssistantModel: ObservableObject {
             }
             .store(in: &cancellables)
 
-        // Auto-debug screenshot on suspected false detections + critical alerts (5s cooldown)
+        // Auto-debug screenshot on suspected false detections + critical alerts + LDWS departure (5s cooldown)
         var lastDebugCaptureTime: TimeInterval = 0
         diagnostics.eventPublisher
             .receive(on: DispatchQueue.main)
@@ -587,7 +587,7 @@ final class DriveAssistantModel: ObservableObject {
                 guard let self, self.autoDebugScreenshotEnabled else { return }
                 let now = CACurrentMediaTime()
                 guard now - lastDebugCaptureTime >= 5.0 else { return }
-                if event.type == "oncoming_lane_suspect" || event.type == "oncoming_closing_speed_spike" || (event.type == "alert_state_changed" && (event.details?.contains("state=critical") ?? false)) {
+                if event.type == "oncoming_lane_suspect" || event.type == "oncoming_closing_speed_spike" || event.type == "ldws_departure_alert" || (event.type == "alert_state_changed" && (event.details?.contains("state=critical") ?? false)) {
                     lastDebugCaptureTime = now
                     self.debugCaptureTrigger = Date()
                 }
