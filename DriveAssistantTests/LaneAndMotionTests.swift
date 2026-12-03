@@ -2,6 +2,7 @@ import XCTest
 import CoreGraphics
 import CoreMedia
 import AVFoundation
+import SwiftUI
 @testable import DriveAssistant
 
 /// Tests for LaneDetector forward lane ROI and MotionManager mount shift detection.
@@ -757,6 +758,71 @@ final class VideoReplayTests: XCTestCase {
 
         // Verify cleanup
         XCTAssertFalse(cameraManager.isReplayingVideo, "Should not be replaying after stopVideoReplay")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: tempURL.path), "Temporary file should be cleaned up")
+    }
+
+    func testCameraPreview_DisplaysVisiblePlayerLayerDuringReplay() async throws {
+        // Generate synthetic 0.5s 640x360 H.264 MP4
+        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("test_replay_\(UUID().uuidString).mp4")
+        try await createSyntheticMP4(at: tempURL, size: CGSize(width: 640, height: 360), duration: 0.5)
+
+        // Mount CameraPreview in UIHostingController inside UIWindow
+        let hostingController = UIHostingController(rootView: CameraPreview(camera: cameraManager))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 844, height: 390))
+        window.rootViewController = hostingController
+        window.makeKeyAndVisible()
+        window.layoutIfNeeded()
+
+        // Start replay
+        cameraManager.startVideoReplay(url: tempURL)
+
+        // Wait for layout and frame extraction
+        try await Task.sleep(nanoseconds: 200_000_000) // 0.2s
+        window.layoutIfNeeded()
+
+        // Find PreviewView recursively in view hierarchy
+        func findPreviewView(in view: UIView) -> PreviewView? {
+            if let previewView = view as? PreviewView {
+                return previewView
+            }
+            for subview in view.subviews {
+                if let found = findPreviewView(in: subview) {
+                    return found
+                }
+            }
+            return nil
+        }
+
+        let previewView = findPreviewView(in: hostingController.view)
+        XCTAssertNotNil(previewView, "PreviewView should exist in view hierarchy")
+
+        guard let previewView else {
+            cameraManager.stopVideoReplay()
+            return
+        }
+
+        // Root CALayer (previewLayer) should NEVER be hidden
+        XCTAssertFalse(previewView.layer.isHidden, "Root CALayer (previewLayer) must not be hidden during replay")
+
+        // Find AVPlayerLayer in sublayers
+        let playerLayer = previewView.layer.sublayers?.compactMap { $0 as? AVPlayerLayer }.first
+        XCTAssertNotNil(playerLayer, "AVPlayerLayer should be added as sublayer during replay")
+
+        guard let playerLayer else {
+            cameraManager.stopVideoReplay()
+            return
+        }
+
+        XCTAssertFalse(playerLayer.isHidden, "AVPlayerLayer should not be hidden")
+        XCTAssertNotNil(playerLayer.player, "AVPlayerLayer should have a player attached")
+        XCTAssertGreaterThan(playerLayer.frame.width, 0, "AVPlayerLayer frame width should be > 0")
+        XCTAssertGreaterThan(playerLayer.frame.height, 0, "AVPlayerLayer frame height should be > 0")
+
+        // Stop replay
+        cameraManager.stopVideoReplay()
+        await waitForMainQueue()
+
+        // Verify temp file cleaned up
         XCTAssertFalse(FileManager.default.fileExists(atPath: tempURL.path), "Temporary file should be cleaned up")
     }
 
