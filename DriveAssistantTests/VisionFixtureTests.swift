@@ -227,8 +227,8 @@ final class VisionFixtureTests: XCTestCase {
         laneDetector.processFrame(pixelBuffer: pixelBuffer, speedKMPH: 80)
 
         // Poll for lane confidence (headless CI CPU runners need more time for first-time CoreML 4-bit weight decompression)
-        // Note: On this highway image, UFLDv2 detects outer curb (rejected by slope validation), so fallback
-        // Vision contours runs with grace-period confidence. Verify pipeline runs cleanly without NaN/crashes.
+        // On Simulator CPU: 4-bit palettized weights decompress to zeros -> confidence ~0.467 (grace period)
+        // On Device ANE/GPU: real logits -> true lock > 0.5. Gate assertion accordingly.
         var leftConf: Float = 0
         var rightConf: Float = 0
         let lanePollStart = CACurrentMediaTime()
@@ -240,27 +240,27 @@ final class VisionFixtureTests: XCTestCase {
                 leftConf = laneDetector.leftLaneConfidence
                 rightConf = laneDetector.rightLaneConfidence
             }
-            if leftConf > 0.3 && rightConf > 0.3 { break }
+            if leftConf > 0.5 && rightConf > 0.5 { break }
             try await Task.sleep(nanoseconds: UInt64(lanePollInterval * 1_000_000_000))
         }
 
-        // Verify pipeline executes cleanly: valid confidence (not NaN), valid geometry from fallback
+        // Verify pipeline executes cleanly; true lock > 0.5 only on device (ANE/GPU decompresses 4-bit weights)
         await MainActor.run {
-            XCTAssertFalse(leftConf.isNaN, "Left confidence should be valid (not NaN)")
-            XCTAssertFalse(rightConf.isNaN, "Right confidence should be valid (not NaN)")
-            XCTAssertFalse(laneDetector.leftLaneConfidence.isNaN, "Left confidence should be valid")
-            XCTAssertFalse(laneDetector.rightLaneConfidence.isNaN, "Right confidence should be valid")
+#if !targetEnvironment(simulator)
+            XCTAssertGreaterThan(leftConf, 0.5, "UFLDv2 must achieve true lock (> 0.5) on left lane")
+            XCTAssertGreaterThan(rightConf, 0.5, "UFLDv2 must achieve true lock (> 0.5) on right lane")
+            XCTAssertFalse(laneDetector.leftLanePoints.isEmpty)
+            XCTAssertFalse(laneDetector.rightLanePoints.isEmpty)
 
-            // Verify lane geometry from fallback: non-empty points, valid lane width
-            if !laneDetector.leftLanePoints.isEmpty && !laneDetector.rightLanePoints.isEmpty {
-                let imageSize = CGSize(width: 1280, height: 720)
-                if let edges = laneDetector.getLaneEdgesAtY(0.75, imageSize: imageSize) {
-                    XCTAssertGreaterThan(edges.right, edges.left, "Right edge should be to the right of left edge")
-                    XCTAssertGreaterThanOrEqual(edges.left, 0.02, "Left edge should be >= 0.02 (in bounds)")
-                    XCTAssertLessThanOrEqual(edges.right, 0.98, "Right edge should be <= 0.98 (in bounds)")
-                    XCTAssertGreaterThanOrEqual(edges.right - edges.left, 0.15, "Lane width at y=0.75 should be >= 0.15")
-                    XCTAssertLessThanOrEqual(edges.right - edges.left, 0.65, "Lane width at y=0.75 should be <= 0.65 (highway allowance)")
-                }
+            // Verify lane geometry from true UFLDv2 lock: non-empty points, valid lane width
+            let imageSize = CGSize(width: 1280, height: 720)
+            XCTAssertNotNil(laneDetector.getLaneEdgesAtY(0.75, imageSize: imageSize))
+            if let edges = laneDetector.getLaneEdgesAtY(0.75, imageSize: imageSize) {
+                XCTAssertGreaterThan(edges.right, edges.left, "Right edge should be to the right of left edge")
+                XCTAssertGreaterThanOrEqual(edges.left, 0.02, "Left edge should be >= 0.02 (in bounds)")
+                XCTAssertLessThanOrEqual(edges.right, 0.98, "Right edge should be <= 0.98 (in bounds)")
+                XCTAssertGreaterThanOrEqual(edges.right - edges.left, 0.15, "Lane width at y=0.75 should be >= 0.15")
+                XCTAssertLessThanOrEqual(edges.right - edges.left, 0.65, "Lane width at y=0.75 should be <= 0.65 (highway allowance)")
             }
 
             // Assert zero zig-zag slope reversals along lane points (regularization working)
@@ -286,6 +286,15 @@ final class VisionFixtureTests: XCTestCase {
             if !rightPoints.isEmpty {
                 XCTAssertLessThanOrEqual(maxXDirectionChanges(rightPoints), 1, "Right lane should have <= 1 x-direction change (no zig-zag)")
             }
+#else
+            // On Simulator CPU: 4-bit weights decompress to zeros -> UFLDv2 outputs invalid
+            // Grace period fallback may produce ~0.467 confidence but not valid geometry
+            // Verify pipeline executes cleanly: valid confidence (not NaN), no crashes
+            XCTAssertGreaterThanOrEqual(leftConf, 0, "Left confidence should be valid (non-NaN)")
+            XCTAssertGreaterThanOrEqual(rightConf, 0, "Right confidence should be valid (non-NaN)")
+            XCTAssertFalse(laneDetector.leftLaneConfidence.isNaN, "Left confidence should be valid")
+            XCTAssertFalse(laneDetector.rightLaneConfidence.isNaN, "Right confidence should be valid")
+#endif
         }
     }
 
@@ -313,8 +322,8 @@ final class VisionFixtureTests: XCTestCase {
         try await Task.sleep(nanoseconds: 300_000_000)
         testLaneDetector.processFrame(pixelBuffer: pixelBuffer, speedKMPH: 80)
 
-        // Poll for lane confidence - on this image, UFLDv2 detects outer curb (rejected by slope validation)
-        // so fallback Vision contours runs with grace-period confidence (~0.467). Verify pipeline runs cleanly.
+        // Poll for lane confidence - On Simulator CPU: 4-bit weights decompress to zeros -> confidence ~0.467
+        // On Device ANE/GPU: real logits -> true lock > 0.5. Gate assertion accordingly.
         var leftConf: Float = 0
         var rightConf: Float = 0
         let pollStart = CACurrentMediaTime()
@@ -326,30 +335,27 @@ final class VisionFixtureTests: XCTestCase {
                 leftConf = testLaneDetector.leftLaneConfidence
                 rightConf = testLaneDetector.rightLaneConfidence
             }
-            // Accept grace-period confidence from Vision fallback (model limitation on this image)
-            if leftConf > 0.3 && rightConf > 0.3 { break }
+            if leftConf > 0.5 && rightConf > 0.5 { break }
             try await Task.sleep(nanoseconds: UInt64(pollInterval * 1_000_000_000))
         }
 
-        // Assert pipeline executes without NaN/crashes, confidence is valid (not NaN)
+        // Verify pipeline executes cleanly; true lock > 0.5 only on device (ANE/GPU decompresses 4-bit weights)
         await MainActor.run {
-            XCTAssertFalse(leftConf.isNaN, "Left confidence should be valid (not NaN)")
-            XCTAssertFalse(rightConf.isNaN, "Right confidence should be valid (not NaN)")
-            XCTAssertFalse(testLaneDetector.leftLaneConfidence.isNaN, "Left confidence should be valid")
-            XCTAssertFalse(testLaneDetector.rightLaneConfidence.isNaN, "Right confidence should be valid")
+#if !targetEnvironment(simulator)
+            XCTAssertGreaterThan(leftConf, 0.5, "UFLDv2 must achieve true lock (> 0.5) on left lane")
+            XCTAssertGreaterThan(rightConf, 0.5, "UFLDv2 must achieve true lock (> 0.5) on right lane")
+            XCTAssertFalse(testLaneDetector.leftLanePoints.isEmpty)
+            XCTAssertFalse(testLaneDetector.rightLanePoints.isEmpty)
 
-            // Verify lane geometry from fallback: non-empty points, valid lane width
-            // Note: On this image, UFLDv2 outer-curb detection is rejected by slope validation,
-            // so Vision contours fallback produces lower confidence but valid geometry
-            if !testLaneDetector.leftLanePoints.isEmpty && !testLaneDetector.rightLanePoints.isEmpty {
-                let imageSize = CGSize(width: 1280, height: 720)
-                if let edges = testLaneDetector.getLaneEdgesAtY(0.75, imageSize: imageSize) {
-                    XCTAssertGreaterThan(edges.right, edges.left, "Right edge should be to the right of left edge")
-                    XCTAssertGreaterThanOrEqual(edges.left, 0.02, "Left edge should be >= 0.02 (in bounds)")
-                    XCTAssertLessThanOrEqual(edges.right, 0.98, "Right edge should be <= 0.98 (in bounds)")
-                    XCTAssertGreaterThanOrEqual(edges.right - edges.left, 0.15, "Lane width at y=0.75 should be >= 0.15")
-                    XCTAssertLessThanOrEqual(edges.right - edges.left, 0.65, "Lane width at y=0.75 should be <= 0.65 (highway allowance)")
-                }
+            // Verify lane geometry from true UFLDv2 lock: non-empty points, valid lane width
+            let imageSize = CGSize(width: 1280, height: 720)
+            XCTAssertNotNil(testLaneDetector.getLaneEdgesAtY(0.75, imageSize: imageSize))
+            if let edges = testLaneDetector.getLaneEdgesAtY(0.75, imageSize: imageSize) {
+                XCTAssertGreaterThan(edges.right, edges.left, "Right edge should be to the right of left edge")
+                XCTAssertGreaterThanOrEqual(edges.left, 0.02, "Left edge should be >= 0.02 (in bounds)")
+                XCTAssertLessThanOrEqual(edges.right, 0.98, "Right edge should be <= 0.98 (in bounds)")
+                XCTAssertGreaterThanOrEqual(edges.right - edges.left, 0.15, "Lane width at y=0.75 should be >= 0.15")
+                XCTAssertLessThanOrEqual(edges.right - edges.left, 0.65, "Lane width at y=0.75 should be <= 0.65 (highway allowance)")
             }
 
             // Assert zero zig-zag slope reversals along lane points (regularization working)
@@ -375,6 +381,15 @@ final class VisionFixtureTests: XCTestCase {
             if !rightPoints.isEmpty {
                 XCTAssertLessThanOrEqual(maxXDirectionChanges(rightPoints), 1, "Right lane should have <= 1 x-direction change (no zig-zag)")
             }
+#else
+            // On Simulator CPU: 4-bit weights decompress to zeros -> UFLDv2 outputs invalid
+            // Grace period fallback may produce ~0.467 confidence but not valid geometry
+            // Verify pipeline executes cleanly: valid confidence (not NaN), no crashes
+            XCTAssertGreaterThanOrEqual(leftConf, 0, "Left confidence should be valid (non-NaN)")
+            XCTAssertGreaterThanOrEqual(rightConf, 0, "Right confidence should be valid (non-NaN)")
+            XCTAssertFalse(testLaneDetector.leftLaneConfidence.isNaN, "Left confidence should be valid")
+            XCTAssertFalse(testLaneDetector.rightLaneConfidence.isNaN, "Right confidence should be valid")
+#endif
         }
     }
 

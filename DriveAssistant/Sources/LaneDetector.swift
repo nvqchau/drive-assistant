@@ -491,6 +491,7 @@ final class LaneDetector: ObservableObject {
         request.imageCropAndScaleOption = .scaleFill
 
         // Pass CULane road crop (bottom 60%) with .scaleFill to model's 320x1600 input
+        // CIImage has bottom-left origin; use .up - Vision treats bottom-left as top-left (flip)
         let handler = VNImageRequestHandler(ciImage: normalizedCrop, orientation: .up, options: [:])
         do {
             try handler.perform([request])
@@ -515,11 +516,12 @@ final class LaneDetector: ObservableObject {
         return nil
     }
 
-    private func parseUFLDv2Outputs(locRow: MLMultiArray, existRow: MLMultiArray) -> (left: [CGPoint]?, right: [CGPoint]?) {
+    internal func parseUFLDv2Outputs(locRow: MLMultiArray, existRow: MLMultiArray) -> (left: [CGPoint]?, right: [CGPoint]?) {
         // loc_row: [1, 200, 72, 4] -> bin logits for 200 positions, 72 rows, 4 CULane channels
         // exist_row: [1, 2, 72, 4] -> existence logits [bg, fg] for 72 rows, 4 channels
         // CULane format: 4 channels representing different lane lines
-        // We evaluate ALL 4 channels and select best ego-left/right based on anchor counts and x-position
+        // We validate & regularize EACH CHANNEL before candidate selection so vertical outer-curb channels (slope ≈ 0)
+        // fail slope bounds check early and never block valid inner-lane channels.
 
         let numRows = 72
         let numBins = 200
@@ -534,17 +536,17 @@ final class LaneDetector: ObservableObject {
             return existRow[[0, NSNumber(value: cls), NSNumber(value: r), NSNumber(value: c)]].floatValue
         }
 
-        // Collect lane candidates from ALL 4 channels
-        struct LaneCandidate {
-            let points: [CGPoint]
+        // Collect lane candidates from ALL 4 channels - validate & regularize EACH CHANNEL before selection
+        struct RegularizedCandidate {
+            let points: [CGPoint]       // already regularized (20 resampled points)
             let validAnchors: Int
-            let meanX: CGFloat
-            let bottomX: CGFloat
+            let meanX: CGFloat          // mean x of regularized points
+            let bottomX: CGFloat        // x at y ≈ 0.95 (bottom of ROI)
             let channel: Int
         }
 
-        var leftCandidates: [LaneCandidate] = []
-        var rightCandidates: [LaneCandidate] = []
+        var leftCandidates: [RegularizedCandidate] = []
+        var rightCandidates: [RegularizedCandidate] = []
         var channelAnchorCounts = [Int: Int]()
 
         // Process all 4 CULane channels
@@ -609,23 +611,41 @@ final class LaneDetector: ObservableObject {
             // Require minimum 4 valid anchors for a candidate lane
             guard validAnchors >= 4 else { continue }
 
-            let meanX = channelPoints.isEmpty ? 0 : sumX / CGFloat(channelPoints.count)
-            let bottomX = channelPoints.last?.x ?? 0
+            // REGULARIZE THIS CHANNEL'S POINTS BEFORE CLASSIFICATION
+            // This filters out vertical outer-curb channels (slope ≈ 0) that fail slope bounds
+            // Left rail needs negative slope [-2.2, -0.08], right rail needs positive [0.08, 2.2]
+            // We don't know left/right yet, so try both and see which (if any) passes
+            let isLeftCandidate = channelPoints.isEmpty ? false : (channelPoints.reduce(0) { $0 + $1.x } / CGFloat(channelPoints.count) < 0.50)
+            let regularizedPoints = regularizeLaneRail(channelPoints, isLeft: isLeftCandidate)
 
-            // Classify as ego-left or ego-right based on position
+            // If regularization fails for assumed side, try the opposite side
+            var finalRegularized = regularizedPoints
+            var finalIsLeft = isLeftCandidate
+            if finalRegularized == nil {
+                finalRegularized = regularizeLaneRail(channelPoints, isLeft: !isLeftCandidate)
+                finalIsLeft = !isLeftCandidate
+            }
+
+            // If still nil after both attempts, this channel is invalid (e.g., vertical curb)
+            guard let regularized = finalRegularized else { continue }
+
+            let meanX = regularized.reduce(0) { $0 + $1.x } / CGFloat(regularized.count)
+            let bottomX = regularized.last?.x ?? 0
+
+            // Classify as ego-left or ego-right based on REGULARIZED position
             // Ego-left: meanX < 0.50 AND bottomX < 0.52 (left side of frame)
             // Ego-right: meanX > 0.50 AND bottomX > 0.48 (right side of frame)
             if meanX < 0.50 && bottomX < 0.52 {
-                leftCandidates.append(LaneCandidate(points: channelPoints, validAnchors: validAnchors, meanX: meanX, bottomX: bottomX, channel: channel))
+                leftCandidates.append(RegularizedCandidate(points: regularized, validAnchors: validAnchors, meanX: meanX, bottomX: bottomX, channel: channel))
             } else if meanX > 0.50 && bottomX > 0.48 {
-                rightCandidates.append(LaneCandidate(points: channelPoints, validAnchors: validAnchors, meanX: meanX, bottomX: bottomX, channel: channel))
+                rightCandidates.append(RegularizedCandidate(points: regularized, validAnchors: validAnchors, meanX: meanX, bottomX: bottomX, channel: channel))
             }
         }
 
         // Select innermost ego-lane rails (closest to ego center 0.50), not outer curb rails
         // bestLeft: among leftCandidates (meanX < 0.50 && bottomX < 0.52), pick candidate closest to ego center (max bottomX)
         // If within 0.03 of each other in bottomX, fallback to validAnchors
-        let bestLeft: LaneCandidate?
+        let bestLeft: RegularizedCandidate?
         if let maxBottomXLeft = leftCandidates.max(by: { $0.bottomX < $1.bottomX })?.bottomX {
             let innermostCandidates = leftCandidates.filter { abs($0.bottomX - maxBottomXLeft) <= 0.03 }
             bestLeft = innermostCandidates.max(by: { $0.validAnchors < $1.validAnchors })
@@ -634,7 +654,7 @@ final class LaneDetector: ObservableObject {
         }
 
         // bestRight: among rightCandidates (meanX > 0.50 && bottomX > 0.48), pick candidate closest to ego center (min bottomX)
-        let bestRight: LaneCandidate?
+        let bestRight: RegularizedCandidate?
         if let minBottomXRight = rightCandidates.min(by: { $0.bottomX < $1.bottomX })?.bottomX {
             let innermostCandidates = rightCandidates.filter { abs($0.bottomX - minBottomXRight) <= 0.03 }
             bestRight = innermostCandidates.max(by: { $0.validAnchors < $1.validAnchors })
@@ -642,29 +662,17 @@ final class LaneDetector: ObservableObject {
             bestRight = nil
         }
 
-        // Regularize selected rails to eliminate zig-zag anchor artifacts
-        var regularizedLeft = bestLeft.map { regularizeLaneRail($0.points, isLeft: true) } ?? nil
-        var regularizedRight = bestRight.map { regularizeLaneRail($0.points, isLeft: false) } ?? nil
+        // Regularized candidates are already regularized - no need to regularize again
+        var regularizedLeft = bestLeft?.points
+        var regularizedRight = bestRight?.points
 
         // Track guard rejection reasons for diagnostics
         var guardReasons: [String] = []
-        var leftSlopeRejected = false
-        var rightSlopeRejected = false
-
-        // Check if regularizeLaneRail rejected due to slope (it returns nil for invalid slope)
-        if bestLeft != nil && regularizedLeft == nil {
-            guardReasons.append("guard=slope_rejected")
-            leftSlopeRejected = true
-        }
-        if bestRight != nil && regularizedRight == nil {
-            guardReasons.append("guard=slope_rejected")
-            rightSlopeRejected = true
-        }
+        var widthRejected = false
 
         // Enforce realistic lane width bounds: bottom width must be in [0.22, 0.65]
         // If violated, discard the rail whose bottom X deviates further from ego center (0.50)
         // Upper bound increased to 0.65 to accommodate highway lanes
-        var widthRejected = false
         if let left = regularizedLeft, let right = regularizedRight {
             let leftBottomX = left.last?.x ?? 0
             let rightBottomX = right.last?.x ?? 0

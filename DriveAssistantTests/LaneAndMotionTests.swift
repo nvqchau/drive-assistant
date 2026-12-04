@@ -3,6 +3,7 @@ import CoreGraphics
 import CoreMedia
 import AVFoundation
 import SwiftUI
+import CoreML
 @testable import DriveAssistant
 
 /// Tests for LaneDetector forward lane ROI and MotionManager mount shift detection.
@@ -1195,5 +1196,151 @@ final class VideoReplayTests: XCTestCase {
         if writer.status == .failed {
             throw writer.error ?? NSError(domain: "AVAssetWriter", code: -1, userInfo: nil)
         }
+    }
+
+    // MARK: - Deterministic UFLDv2 Tensor Decoding Test
+
+    /// Tests that parseUFLDv2Outputs correctly selects innermost ego-lane rails (ch1, ch2)
+    /// over outer curb rails (ch0, ch3) and regularizes them (20 points, 0 zig-zag reversals).
+    /// This test runs purely on synthetic tensors — no CoreML inference, no Simulator CPU issues.
+    func testParseUFLDv2Outputs_SelectsInnermostEgoRailsAndRegularizes() throws {
+        let detector = LaneDetector()
+        let numRows = 72
+        let numBins = 200
+        let numChannels = 4
+
+        // Create loc_row [1, 200, 72, 4] and exist_row [1, 2, 72, 4]
+        let locShape = [1, numBins, numRows, numChannels] as [NSNumber]
+        let existShape = [1, 2, numRows, numChannels] as [NSNumber]
+        guard let locRow = try? MLMultiArray(shape: locShape, dataType: .float32),
+              let existRow = try? MLMultiArray(shape: existShape, dataType: .float32) else {
+            XCTFail("Failed to create MLMultiArray")
+            return
+        }
+
+        // Helper to set values in MLMultiArray
+        func setLoc(_ b: Int, _ r: Int, _ c: Int, _ val: Float) {
+            locRow[[0, NSNumber(value: b), NSNumber(value: r), NSNumber(value: c)]] = NSNumber(value: val)
+        }
+        func setExist(_ cls: Int, _ r: Int, _ c: Int, _ val: Float) {
+            existRow[[0, NSNumber(value: cls), NSNumber(value: r), NSNumber(value: c)]] = NSNumber(value: val)
+        }
+
+        // Fill all channels with background existence (bg=high, fg=low) by default
+        for c in 0..<numChannels {
+            for r in 0..<numRows {
+                setExist(0, r, c, 10.0)  // bg logit high
+                setExist(1, r, c, -10.0) // fg logit low
+                for b in 0..<numBins {
+                    setLoc(b, r, c, -100.0) // very low logits
+                }
+            }
+        }
+
+        // CHANNEL 0: Outer left curb (vertical, x≈0.02) - slope ≈ 0 (fails slope bounds)
+        // Existence: high for all rows
+        for r in 0..<numRows {
+            setExist(0, r, 0, -10.0) // bg low
+            setExist(1, r, 0, 10.0)  // fg high
+            // Vertical line at bin ≈ 4 (x=0.02)
+            for b in 0..<numBins {
+                let dist = Float(abs(b - 4))
+                setLoc(b, r, 0, -dist * 0.5) // peak at bin 4
+            }
+        }
+
+        // CHANNEL 1: Ego-left lane (converging, bottomX=0.30 -> topX=0.44) - negative slope
+        for r in 0..<numRows {
+            setExist(0, r, 1, -10.0)
+            setExist(1, r, 1, 10.0)
+            // Linear: x = m*y + c, where y goes from 0.40 (top) to 1.0 (bottom)
+            // At row 0 (y=0.40): x=0.44 -> bin = 0.44 * 199 ≈ 88
+            // At row 71 (y=1.0): x=0.30 -> bin = 0.30 * 199 ≈ 60
+            let y = 0.40 + 0.60 * Float(r) / Float(numRows - 1)
+            let x = 0.44 + (0.30 - 0.44) * (y - 0.40) / 0.60
+            let bin = Int(round(x * Float(numBins - 1)))
+            for b in 0..<numBins {
+                let dist = Float(abs(b - bin))
+                setLoc(b, r, 1, -dist * 0.5)
+            }
+        }
+        // Add a zig-zag spike at row 35 (should be filtered by regularization)
+        let spikeRow = 35
+        let spikeBin = Int(round(0.50 * Float(numBins - 1))) // spike to x=0.50
+        for b in 0..<numBins {
+            let dist = Float(abs(b - spikeBin))
+            setLoc(b, spikeRow, 1, -dist * 0.5)
+        }
+
+        // CHANNEL 2: Ego-right lane (converging, bottomX=0.70 -> topX=0.56) - positive slope
+        for r in 0..<numRows {
+            setExist(0, r, 2, -10.0)
+            setExist(1, r, 2, 10.0)
+            let y = 0.40 + 0.60 * Float(r) / Float(numRows - 1)
+            let x = 0.56 + (0.70 - 0.56) * (y - 0.40) / 0.60
+            let bin = Int(round(x * Float(numBins - 1)))
+            for b in 0..<numBins {
+                let dist = Float(abs(b - bin))
+                setLoc(b, r, 2, -dist * 0.5)
+            }
+        }
+
+        // CHANNEL 3: Outer right curb (vertical, x≈0.95) - slope ≈ 0 (fails slope bounds)
+        for r in 0..<numRows {
+            setExist(0, r, 3, -10.0)
+            setExist(1, r, 3, 10.0)
+            for b in 0..<numBins {
+                let dist = Float(abs(b - 190)) // bin 190 ≈ x=0.95
+                setLoc(b, r, 3, -dist * 0.5)
+            }
+        }
+
+        // Call internal parseUFLDv2Outputs directly
+        let (left, right) = detector.parseUFLDv2Outputs(locRow: locRow, existRow: existRow)
+
+        // Assert both rails returned
+        XCTAssertNotNil(left, "Left rail should be detected (channel 1)")
+        XCTAssertNotNil(right, "Right rail should be detected (channel 2)")
+
+        // Assert regularization: exactly 20 resampled points
+        XCTAssertEqual(left?.count, 20, "Left rail should have 20 regularized points")
+        XCTAssertEqual(right?.count, 20, "Right rail should have 20 regularized points")
+
+        // Assert zero zig-zag slope reversals (regularization filters spike)
+        func maxXDirectionChanges(_ points: [CGPoint]) -> Int {
+            guard points.count >= 3 else { return 0 }
+            var changes = 0
+            var prevSign: Int = 0
+            for i in 1..<points.count {
+                let dx = points[i].x - points[i-1].x
+                let sign = dx > 0.001 ? 1 : (dx < -0.001 ? -1 : 0)
+                if sign != 0 && prevSign != 0 && sign != prevSign {
+                    changes += 1
+                }
+                if sign != 0 { prevSign = sign }
+            }
+            return changes
+        }
+        XCTAssertEqual(maxXDirectionChanges(left!), 0, "Left rail should have 0 x-direction changes (no zig-zag)")
+        XCTAssertEqual(maxXDirectionChanges(right!), 0, "Right rail should have 0 x-direction changes (no zig-zag)")
+
+        // Assert innermost channels selected (ch1 for left, ch2 for right) - verified via bottomX
+        let leftBottomX = left!.last!.x
+        let rightBottomX = right!.last!.x
+        XCTAssertGreaterThan(leftBottomX, 0.25, "Left rail bottomX should be ego-left (~0.30), not outer curb (~0.02)")
+        XCTAssertLessThan(leftBottomX, 0.40, "Left rail bottomX should be ego-left (~0.30)")
+        XCTAssertGreaterThan(rightBottomX, 0.60, "Right rail bottomX should be ego-right (~0.70)")
+        XCTAssertLessThan(rightBottomX, 0.85, "Right rail bottomX should be ego-right (~0.70), not outer curb (~0.95)")
+
+        // Assert lane width at bottom is realistic (0.22...0.65)
+        let bottomWidth = rightBottomX - leftBottomX
+        XCTAssertGreaterThanOrEqual(bottomWidth, 0.22, "Lane width should be >= 0.22")
+        XCTAssertLessThanOrEqual(bottomWidth, 0.65, "Lane width should be <= 0.65")
+
+        // Assert top-to-bottom convergence (left converges rightward, right converges leftward)
+        let leftTopX = left!.first!.x
+        let rightTopX = right!.first!.x
+        XCTAssertGreaterThan(leftTopX, leftBottomX, "Left rail should converge rightward (topX > bottomX)")
+        XCTAssertLessThan(rightTopX, rightBottomX, "Right rail should converge leftward (topX < bottomX)")
     }
 }
