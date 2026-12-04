@@ -198,6 +198,41 @@ final class DriveAssistantModel: ObservableObject {
     private var lastSpeedCameraAlert: [String: TimeInterval] = [:]
     private let speedCameraAlertCooldown: TimeInterval = 60.0
 
+    // Pinned speed cameras (persisted via AppStorage)
+    private let pinnedSpeedCameraIdsKey = "pinnedSpeedCameraIds"
+    var pinnedSpeedCameraIds: Set<String> {
+        get {
+            if let data = UserDefaults.standard.data(forKey: pinnedSpeedCameraIdsKey),
+               let ids = try? JSONDecoder().decode(Set<String>.self, from: data) {
+                return ids
+            }
+            return []
+        }
+        set {
+            if let data = try? JSONEncoder().encode(newValue) {
+                UserDefaults.standard.set(data, forKey: pinnedSpeedCameraIdsKey)
+            }
+        }
+    }
+    var isPinnedSpeedCamera: Bool {
+        guard let camera = speedCameraStore.approachingCamera else { return false }
+        return pinnedSpeedCameraIds.contains(camera.id)
+    }
+    func pinCurrentSpeedCamera() {
+        guard let camera = speedCameraStore.approachingCamera else { return }
+        var ids = pinnedSpeedCameraIds
+        ids.insert(camera.id)
+        pinnedSpeedCameraIds = ids
+    }
+    func unpinSpeedCamera(id: String) {
+        var ids = pinnedSpeedCameraIds
+        ids.remove(id)
+        pinnedSpeedCameraIds = ids
+    }
+
+    // Speed camera alerts enabled toggle (persisted via AppStorage)
+    @AppStorage("speedCameraAlertsEnabled") var speedCameraAlertsEnabled: Bool = true
+
     var safeDistance: Double { max(5, speedKMPH / 3.6 * timeHeadway) }
 
     /// TT38 statutory distance for a given speed (km/h), with wet multiplier.
@@ -953,6 +988,9 @@ final class DriveAssistantModel: ObservableObject {
     /// Check and trigger speed camera proximity alert
     /// - Parameter location: Current GPS location with valid course and speed
     internal func checkSpeedCameraAlert(location: CLLocation) {
+        // Respect Settings toggle
+        guard speedCameraAlertsEnabled else { return }
+
         guard let camera = speedCameraStore.approachingCamera,
               let distance = speedCameraStore.distanceToCameraMeters else { return }
 

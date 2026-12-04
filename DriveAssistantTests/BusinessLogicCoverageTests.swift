@@ -494,4 +494,42 @@ final class BusinessLogicCoverageTests: XCTestCase {
         // So events should be empty
         XCTAssertEqual(payloadAfterClear.events.count, 0, "After clear, events array should be empty")
     }
+
+    // MARK: - TC-10: Speed Camera HUD & Settings Toggle
+
+    func testTC10_SpeedCameraHUDAndSettingsToggle() async throws {
+        // 1. Verify default toggle state is enabled
+        XCTAssertTrue(model.speedCameraAlertsEnabled, "Default speedCameraAlertsEnabled should be true")
+
+        // 2. Disable toggle
+        model.speedCameraAlertsEnabled = false
+        XCTAssertFalse(model.speedCameraAlertsEnabled, "Toggle should be false after disabling")
+
+        // 3. Re-enable toggle
+        model.speedCameraAlertsEnabled = true
+        XCTAssertTrue(model.speedCameraAlertsEnabled, "Toggle should be true after re-enabling")
+
+        // 4. Test pinned cameras persistence
+        let testCameraId = "vn_test_camera_001"
+        XCTAssertFalse(model.pinnedSpeedCameraIds.contains(testCameraId), "Test camera should not be pinned initially")
+
+        // Note: pinCurrentSpeedCamera requires approachingCamera to be set
+        // For unit test, we directly manipulate the storage
+        model.pinnedSpeedCameraIds.insert(testCameraId)
+        XCTAssertTrue(model.pinnedSpeedCameraIds.contains(testCameraId), "Camera should be pinned after insertion")
+
+        // 5. Verify persistence across "re-launch" (new model instance with same UserDefaults)
+        let newModel = DriveAssistantModel()
+        XCTAssertTrue(newModel.pinnedSpeedCameraIds.contains(testCameraId), "Pinned camera should persist across model instances")
+
+        // 6. Test unpin
+        newModel.unpinSpeedCamera(id: testCameraId)
+        XCTAssertFalse(newModel.pinnedSpeedCameraIds.contains(testCameraId), "Camera should be unpinned after removal")
+
+        // 7. Verify isPinnedSpeedCamera computed property logic
+        // (requires approachingCamera - tested indirectly via store integration tests)
+
+        // Clean up test data
+        newModel.pinnedSpeedCameraIds.remove(testCameraId)
+    }
 }

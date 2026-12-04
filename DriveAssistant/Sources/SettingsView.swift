@@ -103,6 +103,7 @@ struct SettingsView: View {
                     Toggle(model.usesVietnamese ? "Cảnh báo bằng giọng nói" : "Voice alerts", isOn: $model.voiceAlertsEnabled)
                     Toggle(model.usesVietnamese ? "Nhắc xe trước di chuyển" : "Stop-and-Go Alert", isOn: $model.stopAndGoAlertEnabled)
                     Toggle(model.usesVietnamese ? "Nhận diện biển báo tốc độ" : "Speed Sign Recognition", isOn: $model.enableSpeedSignRecognition)
+                    Toggle(model.usesVietnamese ? "Cảnh báo camera phạt nguội" : "Speed Camera Alerts", isOn: $model.speedCameraAlertsEnabled)
 
                     if model.enableSpeedSignRecognition {
                         VStack(alignment: .leading, spacing: 8) {
@@ -115,7 +116,31 @@ struct SettingsView: View {
                         }
                     }
                 }
-                
+
+                Section(model.usesVietnamese ? "Camera đã ghim" : "Pinned Cameras") {
+                    if model.pinnedSpeedCameraIds.isEmpty {
+                        Text(model.usesVietnamese ? "Chưa có camera nào được ghim. Ghi nhớ camera bằng cách nhấn giữ biểu tượng camera trên HUD." : "No pinned cameras. Long-press HUD camera pill to pin.")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    } else {
+                        ForEach(Array(model.pinnedSpeedCameraIds).sorted(), id: \.self) { cameraId in
+                            HStack {
+                                Image(systemName: "pin.fill")
+                                    .foregroundColor(.orange)
+                                Text(cameraId)
+                                    .font(.system(.caption, design: .monospaced))
+                                Spacer()
+                            }
+                        }
+                        .onDelete { indexSet in
+                            let ids = Array(model.pinnedSpeedCameraIds).sorted()
+                            for index in indexSet {
+                                model.unpinSpeedCamera(id: ids[index])
+                            }
+                        }
+                    }
+                }
+
                 Section(model.usesVietnamese ? "Phát hiện làn đường" : "Lane Detection") {
                     Toggle(model.usesVietnamese ? "Bật LDWS" : "Enable LDWS", isOn: $model.enableLaneDetection)
                     

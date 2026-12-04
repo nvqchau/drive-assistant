@@ -576,6 +576,24 @@ struct ContentView: View {
                                 .background(Color.black.opacity(0.6), in: Capsule())
                                 .transition(.opacity.combined(with: .move(edge: .top)))
                         }
+
+                        // Speed Camera HUD Pill
+                        if let camera = model.speedCameraStore.approachingCamera,
+                           let distance = model.speedCameraStore.distanceToCameraMeters,
+                           model.speedCameraAlertsEnabled {
+                            SpeedCameraHUDPill(
+                                camera: camera,
+                                distance: distance,
+                                speedKMPH: model.speedKMPH,
+                                isPinned: model.isPinnedSpeedCamera,
+                                onPin: { model.pinCurrentSpeedCamera() },
+                                usesVietnamese: model.usesVietnamese,
+                                glassEnabled: model.glassHUD,
+                                nightDim: model.isNightThemeActive && !model.hudMirrorMode
+                            )
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                        }
+
                         ThermalBadge(state: model.camera.thermalState)
                     }
 
@@ -1484,5 +1502,69 @@ private struct SolidSurface<ShapeType: Shape>: View {
         shape
             .fill(Color.black.opacity(nightDim ? 0.75 : 0.58))
             .overlay(shape.stroke(Color.white.opacity(nightDim ? 0.08 : 0.12), lineWidth: 1))
+    }
+}
+
+// MARK: - Speed Camera HUD Pill
+private struct SpeedCameraHUDPill: View {
+    let camera: SpeedCamera
+    let distance: CLLocationDistance
+    let speedKMPH: Double
+    let isPinned: Bool
+    let onPin: () -> Void
+    let usesVietnamese: Bool
+    let glassEnabled: Bool
+    let nightDim: Bool
+
+    private var isOverspeeding: Bool { speedKMPH > Double(camera.speedLimit) }
+    private var distanceText: String { "\(Int(distance))m" }
+    private var limitText: String { "\(camera.speedLimit) km/h" }
+
+    @State private var showPinAction = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            // Camera icon
+            Image(systemName: "camera.metering.spot")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundColor(isOverspeeding ? .orange : .cyan)
+
+            // Speed limit
+            Text(limitText)
+                .font(.system(size: 13, weight: .bold, design: .rounded))
+                .foregroundColor(isOverspeeding ? .orange : .white)
+                .monospacedDigit()
+
+            // Distance countdown
+            Text(distanceText)
+                .font(.system(size: 13, weight: .bold, design: .rounded))
+                .foregroundColor(isOverspeeding ? .orange : .white.opacity(0.85))
+                .monospacedDigit()
+
+            // Pin indicator
+            if isPinned {
+                Image(systemName: "pin.fill")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundColor(.orange)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .glassCapsule(enabled: glassEnabled, nightDim: nightDim)
+        .overlay(
+            // Overspeeding border pulse
+            Capsule()
+                .stroke(isOverspeeding ? Color.orange : Color.clear, lineWidth: isOverspeeding ? 2 : 0)
+                .animation(.easeInOut(duration: 0.6).repeatForever(autoreverses: true), value: isOverspeeding)
+        )
+        .contextMenu {
+            Button(action: onPin) {
+                Label(usesVietnamese ? "Ghim camera này" : "Pin Speed Camera", systemImage: "pin")
+            }
+        }
+        .onLongPressGesture {
+            onPin()
+        }
+        .animation(.spring(response: 0.3, dampingFraction: 0.8), value: isPinned)
     }
 }
