@@ -228,7 +228,7 @@ final class VisionFixtureTests: XCTestCase {
 
         // Poll for lane confidence (headless CI CPU runners need more time for first-time CoreML 4-bit weight decompression)
         // Note: On this highway image, UFLDv2 detects outer curb (rejected by slope validation), so fallback
-        // Vision contours runs with grace-period confidence. Accept lower threshold for this known limitation.
+        // Vision contours runs with grace-period confidence. Verify pipeline runs cleanly without NaN/crashes.
         var leftConf: Float = 0
         var rightConf: Float = 0
         let lanePollStart = CACurrentMediaTime()
@@ -244,9 +244,7 @@ final class VisionFixtureTests: XCTestCase {
             try await Task.sleep(nanoseconds: UInt64(lanePollInterval * 1_000_000_000))
         }
 
-        // UFLDv2 with full-frame input and 4-channel ego-rail selection should achieve true lock (> 0.5)
-        // On this specific image, model detects outer curb instead of ego lanes - slope validation correctly
-        // rejects it, falling back to Vision contours. Verify pipeline runs cleanly without NaN/crashes.
+        // Verify pipeline executes cleanly: valid confidence (not NaN), valid geometry from fallback
         await MainActor.run {
             XCTAssertFalse(leftConf.isNaN, "Left confidence should be valid (not NaN)")
             XCTAssertFalse(rightConf.isNaN, "Right confidence should be valid (not NaN)")

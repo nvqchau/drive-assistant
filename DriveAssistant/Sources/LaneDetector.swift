@@ -165,8 +165,9 @@ final class LaneDetector: ObservableObject {
         }
     }
 
-    /// Fast luma-contrast gate: samples every 16th pixel, requires luma std dev >= 0.005 and mean luma >= 0.005
+    /// Fast luma-contrast gate: samples every 16th pixel, requires luma std dev >= 0.035 and mean luma >= 0.04
     /// Returns (passed: Bool, meanLuma: Double, lumaStdDev: Double)
+    /// Thresholds set to reliably reject dark desk/covered-camera sensor noise (mean~0.02, stdDev~0.015)
     internal func hasSufficientImageContrast(_ pixelBuffer: CVPixelBuffer) -> (Bool, Double, Double) {
         CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
@@ -209,7 +210,7 @@ final class LaneDetector: ObservableObject {
         let variance = (sumSq / Double(count)) - (mean * mean)
         let stdDev = variance > 0 ? sqrt(variance) : 0
 
-        return (mean >= 0.005 && stdDev >= 0.005, mean, stdDev)
+        return (mean >= 0.04 && stdDev >= 0.035, mean, stdDev)
     }
 
     private func detectLanes(pixelBuffer: CVPixelBuffer, speedKMPH: Double) {
@@ -751,12 +752,12 @@ final class LaneDetector: ObservableObject {
 
         // Enforce perspective convergence slope bounds (reject inverted/vertical rails)
         // Coordinate system: top-left origin, y increases downward
-        // Left rail: converges toward center as y increases -> x increases -> POSITIVE slope
-        // Right rail: converges toward center as y increases -> x decreases -> NEGATIVE slope
+        // Left rail: x DECREASES as y increases (e.g., 0.44 at y=0.42 -> 0.25 at y=0.95) -> NEGATIVE slope
+        // Right rail: x INCREASES as y increases (e.g., 0.56 at y=0.42 -> 0.75 at y=0.95) -> POSITIVE slope
         if isLeft {
-            guard slope >= 0.08 && slope <= 2.2 else { return nil }
-        } else {
             guard slope >= -2.2 && slope <= -0.08 else { return nil }
+        } else {
+            guard slope >= 0.08 && slope <= 2.2 else { return nil }
         }
 
         // Resample 20 evenly spaced points from y = max(0.42, minY) to y = min(0.95, maxY)

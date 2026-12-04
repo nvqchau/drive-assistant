@@ -862,16 +862,18 @@ final class VideoReplayTests: XCTestCase {
         let detector = LaneDetector()
 
         // Create zig-zag points with horizontal spike at index 3 (|x[i] - x[i-1]| > 0.06)
-        // Left rail requires POSITIVE slope (per perspective convergence bounds: slope in [0.08, 2.2])
-        // So x must INCREASE as y increases (top to bottom) - converging toward center
+        // Left rail requires NEGATIVE slope (per perspective convergence bounds: slope in [-2.2, -0.08])
+        // So x must DECREASE as y increases (top to bottom) - converging toward center
+        // Top of frame (y=0.40): x=0.44 (further from center)
+        // Bottom of frame (y=0.95): x=0.30 (closer to center)
         let zigZagPoints: [CGPoint] = [
-            CGPoint(x: 0.42, y: 0.40),  // top: further left
-            CGPoint(x: 0.43, y: 0.50),
-            CGPoint(x: 0.44, y: 0.60),
-            CGPoint(x: 0.65, y: 0.65),  // SPIKE: |0.65 - 0.44| = 0.21 > 0.06
-            CGPoint(x: 0.45, y: 0.70),
-            CGPoint(x: 0.46, y: 0.80),
-            CGPoint(x: 0.47, y: 0.95)   // bottom: further right (toward center)
+            CGPoint(x: 0.44, y: 0.40),  // top: further from center (left side)
+            CGPoint(x: 0.42, y: 0.50),
+            CGPoint(x: 0.40, y: 0.60),
+            CGPoint(x: 0.65, y: 0.65),  // SPIKE: |0.65 - 0.40| = 0.25 > 0.06
+            CGPoint(x: 0.38, y: 0.70),
+            CGPoint(x: 0.35, y: 0.80),
+            CGPoint(x: 0.30, y: 0.95)   // bottom: closer to center
         ]
 
         // Call regularizeLaneRail directly (now internal)
@@ -904,7 +906,7 @@ final class VideoReplayTests: XCTestCase {
             XCTAssertLessThanOrEqual(pt.x, 0.98, "X should be <= 0.98")
         }
 
-        // Assert zero zig-zag slope reversals (monotonic x)
+        // Assert zero zig-zag slope reversals (monotonic x - decreasing for left rail)
         func maxXDirectionChanges(_ points: [CGPoint]) -> Int {
             guard points.count >= 3 else { return 0 }
             var changes = 0
@@ -941,7 +943,7 @@ final class VideoReplayTests: XCTestCase {
             memset(CVPixelBufferGetBaseAddress(pb), 0, CVPixelBufferGetDataSize(pb))
             CVPixelBufferUnlockBaseAddress(pb, [])
 
-            // Solid black frame should be rejected (mean luma = 0 < 0.005, stdDev = 0 < 0.005)
+            // Solid black frame should be rejected (mean luma = 0 < 0.04, stdDev = 0 < 0.035)
             let (passed, _, _) = detector.hasSufficientImageContrast(pb)
             XCTAssertFalse(passed, "Solid black frame should be rejected by contrast gate")
         }
@@ -970,7 +972,7 @@ final class VideoReplayTests: XCTestCase {
             }
             CVPixelBufferUnlockBaseAddress(pb, [])
 
-            // Uniform dark frame should be rejected (mean luma < 0.005, stdDev = 0 < 0.005)
+            // Uniform dark frame should be rejected (mean luma < 0.04, stdDev = 0 < 0.035)
             let (passed, _, _) = detector.hasSufficientImageContrast(pb)
             XCTAssertFalse(passed, "Uniform dark frame should be rejected by contrast gate")
         }
@@ -1000,7 +1002,7 @@ final class VideoReplayTests: XCTestCase {
             }
             CVPixelBufferUnlockBaseAddress(pb, [])
 
-            // Gradient frame should pass (mean luma ~0.5, stdDev > 0.005)
+            // Gradient frame should pass (mean luma ~0.5, stdDev > 0.035)
             let (passed, _, _) = detector.hasSufficientImageContrast(pb)
             XCTAssertTrue(passed, "Road-like gradient frame should pass contrast gate")
         }
@@ -1038,37 +1040,39 @@ final class VideoReplayTests: XCTestCase {
     func testRegularizeLaneRail_RejectsInvertedSlope() {
         let detector = LaneDetector()
 
-        // Create a left rail with INVERTED slope (negative slope = wrong perspective for left lane)
-        // Left lane should have POSITIVE slope (converging toward center as y increases)
+        // Create a left rail with INVERTED slope (positive slope = wrong perspective for left lane)
+        // Left lane should have NEGATIVE slope (converging toward center as y increases)
+        // Inverted: x INCREASES as y increases (diverging outward)
         let invertedLeftPoints: [CGPoint] = [
-            CGPoint(x: 0.70, y: 0.40),  // top: far right
-            CGPoint(x: 0.60, y: 0.50),
-            CGPoint(x: 0.50, y: 0.60),
-            CGPoint(x: 0.40, y: 0.70),
-            CGPoint(x: 0.30, y: 0.80),
-            CGPoint(x: 0.20, y: 0.95)   // bottom: far left - WRONG! (diverging outward)
-        ]
-
-        // This left rail has negative slope (diverging), should be rejected
-        let regularized = detector.regularizeLaneRail(invertedLeftPoints, isLeft: true)
-        XCTAssertNil(regularized, "Left rail with negative slope should be rejected")
-
-        // Create a right rail with INVERTED slope (positive slope = wrong perspective for right lane)
-        // Right lane should have NEGATIVE slope (converging toward center as y increases)
-        let invertedRightPoints: [CGPoint] = [
-            CGPoint(x: 0.30, y: 0.40),  // top: far left
+            CGPoint(x: 0.30, y: 0.40),  // top: closer to center
             CGPoint(x: 0.40, y: 0.50),
             CGPoint(x: 0.50, y: 0.60),
             CGPoint(x: 0.60, y: 0.70),
             CGPoint(x: 0.70, y: 0.80),
-            CGPoint(x: 0.80, y: 0.95)   // bottom: far right - WRONG! (diverging outward)
+            CGPoint(x: 0.80, y: 0.95)   // bottom: far left - WRONG! (diverging outward)
         ]
 
-        // This right rail has positive slope (diverging), should be rejected
-        let regularizedRight = detector.regularizeLaneRail(invertedRightPoints, isLeft: false)
-        XCTAssertNil(regularizedRight, "Right rail with positive slope should be rejected")
+        // This left rail has positive slope (diverging), should be rejected
+        let regularized = detector.regularizeLaneRail(invertedLeftPoints, isLeft: true)
+        XCTAssertNil(regularized, "Left rail with positive slope should be rejected")
 
-        // Create a VERTICAL left rail (slope ~0, outside [0.08, 2.2])
+        // Create a right rail with INVERTED slope (negative slope = wrong perspective for right lane)
+        // Right lane should have POSITIVE slope (converging toward center as y increases)
+        // Inverted: x DECREASES as y increases (diverging outward)
+        let invertedRightPoints: [CGPoint] = [
+            CGPoint(x: 0.80, y: 0.40),  // top: far right
+            CGPoint(x: 0.70, y: 0.50),
+            CGPoint(x: 0.60, y: 0.60),
+            CGPoint(x: 0.50, y: 0.70),
+            CGPoint(x: 0.40, y: 0.80),
+            CGPoint(x: 0.30, y: 0.95)   // bottom: far left - WRONG! (diverging outward)
+        ]
+
+        // This right rail has negative slope (diverging), should be rejected
+        let regularizedRight = detector.regularizeLaneRail(invertedRightPoints, isLeft: false)
+        XCTAssertNil(regularizedRight, "Right rail with negative slope should be rejected")
+
+        // Create a VERTICAL left rail (slope ~0, outside [-2.2, -0.08])
         let verticalLeftPoints: [CGPoint] = [
             CGPoint(x: 0.40, y: 0.40),
             CGPoint(x: 0.40, y: 0.50),
@@ -1078,35 +1082,37 @@ final class VideoReplayTests: XCTestCase {
             CGPoint(x: 0.40, y: 0.95)
         ]
 
-        // Vertical rail has slope ~0, outside [0.08, 2.2], should be rejected
+        // Vertical rail has slope ~0, outside [-2.2, -0.08], should be rejected
         let regularizedVertical = detector.regularizeLaneRail(verticalLeftPoints, isLeft: true)
         XCTAssertNil(regularizedVertical, "Vertical left rail (slope ~0) should be rejected")
 
-        // Create VALID left rail with correct POSITIVE slope (converging toward center)
+        // Create VALID left rail with correct NEGATIVE slope (converging toward center)
+        // x DECREASES as y increases: 0.44 at y=0.40 -> 0.30 at y=0.95
         let validLeftPoints: [CGPoint] = [
-            CGPoint(x: 0.34, y: 0.40),  // top: further left
-            CGPoint(x: 0.36, y: 0.50),
-            CGPoint(x: 0.38, y: 0.60),
-            CGPoint(x: 0.40, y: 0.70),
-            CGPoint(x: 0.42, y: 0.80),
-            CGPoint(x: 0.44, y: 0.95)   // bottom: further right (toward center)
+            CGPoint(x: 0.44, y: 0.40),  // top: further from center (left side)
+            CGPoint(x: 0.42, y: 0.50),
+            CGPoint(x: 0.40, y: 0.60),
+            CGPoint(x: 0.37, y: 0.70),
+            CGPoint(x: 0.34, y: 0.80),
+            CGPoint(x: 0.30, y: 0.95)   // bottom: closer to center
         ]
 
         let validRegularized = detector.regularizeLaneRail(validLeftPoints, isLeft: true)
-        XCTAssertNotNil(validRegularized, "Valid left rail with slope in [0.08, 2.2] should pass")
+        XCTAssertNotNil(validRegularized, "Valid left rail with slope in [-2.2, -0.08] should pass")
 
-        // Create VALID right rail with correct NEGATIVE slope (converging toward center)
+        // Create VALID right rail with correct POSITIVE slope (converging toward center)
+        // x INCREASES as y increases: 0.56 at y=0.40 -> 0.70 at y=0.95
         let validRightPoints: [CGPoint] = [
-            CGPoint(x: 0.66, y: 0.40),  // top: further right
-            CGPoint(x: 0.64, y: 0.50),
-            CGPoint(x: 0.62, y: 0.60),
-            CGPoint(x: 0.60, y: 0.70),
-            CGPoint(x: 0.58, y: 0.80),
-            CGPoint(x: 0.56, y: 0.95)   // bottom: further left (toward center)
+            CGPoint(x: 0.56, y: 0.40),  // top: further from center (right side)
+            CGPoint(x: 0.58, y: 0.50),
+            CGPoint(x: 0.60, y: 0.60),
+            CGPoint(x: 0.63, y: 0.70),
+            CGPoint(x: 0.66, y: 0.80),
+            CGPoint(x: 0.70, y: 0.95)   // bottom: closer to center
         ]
 
         let validRightRegularized = detector.regularizeLaneRail(validRightPoints, isLeft: false)
-        XCTAssertNotNil(validRightRegularized, "Valid right rail with slope in [-2.2, -0.08] should pass")
+        XCTAssertNotNil(validRightRegularized, "Valid right rail with slope in [0.08, 2.2] should pass")
     }
 
     // Helper to create a synthetic H.264 MP4 using AVAssetWriter
