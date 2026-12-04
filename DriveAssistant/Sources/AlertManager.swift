@@ -249,6 +249,66 @@ extension AlertManager {
     }
 }
 
+// MARK: - Speed Camera Alert
+extension AlertManager {
+    func playSpeedCameraAlert(limit: Int, speak: Bool) {
+        do {
+            // Distinct three-tone chime: A4 (440Hz) -> C5 (523.25Hz) -> E5 (659.25Hz)
+            playSpeedCameraChime()
+
+            // Warning haptic
+            hapticGenerator.notificationOccurred(.warning)
+
+            if speak {
+                let utterance = AVSpeechUtterance(string: "Phía trước có camera giám sát tốc độ \(limit) ki-lô-mét trên giờ")
+                utterance.voice = AVSpeechSynthesisVoice(language: "vi-VN")
+                utterance.rate = 0.48
+                try audioSession.setActive(true, options: .notifyOthersOnDeactivation)
+                synthesizer.speak(utterance)
+            }
+        } catch {
+            print("AlertManager: Speed camera alert failed: \(error)")
+        }
+    }
+
+    private func playSpeedCameraChime() {
+        guard ensureEngineRunning() else { return }
+        let sampleRate = audioEngine.mainMixerNode.outputFormat(forBus: 0).sampleRate
+        guard sampleRate > 0 else { return }
+        let noteDuration = 0.10
+        let frameCount = AVAudioFrameCount(sampleRate * noteDuration)
+
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1) else { return }
+
+        // Validate format matches player node output format
+        guard format.isEqual(playerNode.outputFormat(forBus: 0)) else {
+            print("AlertManager: Speed camera chime format mismatch")
+            return
+        }
+
+        let frequencies = [440.0, 523.25, 659.25] // A4 -> C5 -> E5
+
+        for (index, freq) in frequencies.enumerated() {
+            if let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frameCount) {
+                buffer.frameLength = frameCount
+                let channelData = buffer.floatChannelData?[0]
+                for frame in 0..<Int(frameCount) {
+                    let t = Double(frame) / sampleRate
+                    let envelope = exp(-t * 12.0)
+                    let sample = sin(2.0 * .pi * freq * t) * envelope * 0.25
+                    channelData?[frame] = Float(sample)
+                }
+                let delay = Double(index) * (noteDuration + 0.05) // 0.15s gap between notes
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                    guard let self, self.ensureEngineRunning() else { return }
+                    self.playerNode.scheduleBuffer(buffer, at: nil, options: .interrupts, completionHandler: nil)
+                    self.playerNode.play()
+                }
+            }
+        }
+    }
+}
+
 // MARK: - Overspeed Alert (Speed Limit Sign Recognition)
 extension AlertManager {
     func playOverspeedAlert(limit: Int, speak: Bool) {

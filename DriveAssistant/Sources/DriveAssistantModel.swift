@@ -166,6 +166,7 @@ final class DriveAssistantModel: ObservableObject {
     let diagnostics = DiagnosticsLogStore()
     let location = LocationManager()
     private let alerts = AlertManager()
+    let speedCameraStore = SpeedCameraStore()
     private var cancellables = Set<AnyCancellable>()
     private var smoothedDistance: Double?
     private let distanceEMAAlpha = 0.3
@@ -192,6 +193,10 @@ final class DriveAssistantModel: ObservableObject {
     private var departureDetectedStartTime: TimeInterval?
     private var lastStopAndGoAlertTime: TimeInterval = 0
     private let stopAndGoAlertCooldown: TimeInterval = 8.0  // prevent re-trigger within same stop
+
+    // Speed camera alert cooldown (per camera ID, 60s)
+    private var lastSpeedCameraAlert: [String: TimeInterval] = [:]
+    private let speedCameraAlertCooldown: TimeInterval = 60.0
 
     var safeDistance: Double { max(5, speedKMPH / 3.6 * timeHeadway) }
 
@@ -333,6 +338,16 @@ final class DriveAssistantModel: ObservableObject {
             .sink { [weak self] condition in
                 self?.detectedRoadCondition = condition
                 self?.updateAlertState()
+            }
+            .store(in: &cancellables)
+
+        // Speed camera proximity detection — subscribe to GPS location updates
+        location.$lastValidLocation
+            .compactMap { $0 }
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] location in
+                self?.speedCameraStore.update(with: location)
+                self?.checkSpeedCameraAlert(location: location)
             }
             .store(in: &cancellables)
         camera.$leadVehicleDistance
@@ -933,6 +948,27 @@ final class DriveAssistantModel: ObservableObject {
             isCurrentLimitStatutory = true
             applyTT38StatutoryLimit()
         }
+    }
+
+    /// Check and trigger speed camera proximity alert
+    /// - Parameter location: Current GPS location with valid course and speed
+    internal func checkSpeedCameraAlert(location: CLLocation) {
+        guard let camera = speedCameraStore.approachingCamera,
+              let distance = speedCameraStore.distanceToCameraMeters else { return }
+
+        // Only alert when moving (speed > 0)
+        guard location.speed > 0 else { return }
+
+        let cameraId = camera.id
+        let now = CACurrentMediaTime()
+        if let lastAlert = lastSpeedCameraAlert[cameraId], now - lastAlert < speedCameraAlertCooldown {
+            return
+        }
+
+        lastSpeedCameraAlert[cameraId] = now
+        alerts.playSpeedCameraAlert(limit: camera.speedLimit, speak: voiceAlertsEnabled)
+
+        Task { await diagnostics.record(type: "speed_camera_alert", details: "id=\(cameraId) name=\(camera.name) distance=\(String(format: "%.0f", distance))m limit=\(camera.speedLimit) speedKMPH=\(String(format: "%.1f", speedKMPH))") }
     }
 
     /// Dynamic in-drive horizon auto-calibration with progress tracking

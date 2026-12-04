@@ -8,6 +8,9 @@
 
 /* Begin PBXBuildFile section */
 		000000000000000000000011 /* DriveAssistantApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000008 /* DriveAssistantApp.swift */; };
+		4261DC906FEE40CFB19E1F328D9114A0 /* SpeedCameraStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4261DC906FEE40CFB19E1F328D9114A1 /* SpeedCameraStore.swift */; };
+		985632FCBCFD4A6CB59C3F365FB68685 /* vn_speed_cameras.json in Resources */ = {isa = PBXBuildFile; fileRef = 985632FCBCFD4A6CB59C3F365FB68686 /* vn_speed_cameras.json */; };
+		6FB61FF6DCB9424897D9B54F0F1422C1 /* SpeedCameraTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6FB61FF6DCB9424897D9B54F0F1422C2 /* SpeedCameraTests.swift */; };
 		000000000000000000000012 /* DriveAssistantModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000009 /* DriveAssistantModel.swift */; };
 		000000000000000000000013 /* LocationManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000000A /* LocationManager.swift */; };
 		000000000000000000000014 /* CameraManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000000B /* CameraManager.swift */; };
@@ -71,6 +74,9 @@
 		000000000000000000000059 /* LaneAndMotionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveAssistantTests/LaneAndMotionTests.swift; sourceTree = SOURCE_ROOT; };
 		AF21CE15F0E014781C9BBA0F /* TrafficSignDetector.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = TrafficSignDetector.swift; path = ../DriveAssistant/Sources/TrafficSignDetector.swift; sourceTree = "<group>"; };
 		B4A2F1C9E8D3A7B6C5D4E3F1 /* RoadMetadataService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveAssistant/Sources/RoadMetadataService.swift; sourceTree = SOURCE_ROOT; };
+		4261DC906FEE40CFB19E1F328D9114A1 /* SpeedCameraStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveAssistant/Sources/SpeedCameraStore.swift; sourceTree = SOURCE_ROOT; };
+		985632FCBCFD4A6CB59C3F365FB68686 /* vn_speed_cameras.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = DriveAssistant/Resources/vn_speed_cameras.json; sourceTree = SOURCE_ROOT; };
+		6FB61FF6DCB9424897D9B54F0F1422C2 /* SpeedCameraTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveAssistantTests/SpeedCameraTests.swift; sourceTree = SOURCE_ROOT; };
 		ECF3FE2FE2C533E3DC6FBF77 /* BusinessLogicCoverageTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = BusinessLogicCoverageTests.swift; path = ../DriveAssistantTests/BusinessLogicCoverageTests.swift; sourceTree = "<group>"; };
 		F1A2B3C4D5E6F7A8B9C0D1E5 /* urban_sign_60.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; name = urban_sign_60.jpg; path = DriveAssistantTests/TestFixtures/urban_sign_60.jpg; sourceTree = SOURCE_ROOT; };
 		F1A2B3C4D5E6F7A8B9C0D1E6 /* highway_sign_40_dp135.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; name = highway_sign_40_dp135.jpg; path = DriveAssistantTests/TestFixtures/highway_sign_40_dp135.jpg; sourceTree = SOURCE_ROOT; };
@@ -123,6 +129,7 @@
 				00000000000000000000002B /* MotionManager.swift */,
 				000000000000000000000039 /* LaneDetector.swift */,
 				B4A2F1C9E8D3A7B6C5D4E3F1 /* RoadMetadataService.swift */,
+				4261DC906FEE40CFB19E1F328D9114A1 /* SpeedCameraStore.swift */,
 			);
 			path = Sources;
 			sourceTree = SOURCE_ROOT;
@@ -132,6 +139,7 @@
 			children = (
 				00000000000000000000004A /* vn_adas_unified_ios16.mlpackage */,
 				000000000000000000000060 /* ufldv2_lane_ios16.mlpackage */,
+				985632FCBCFD4A6CB59C3F365FB68686 /* vn_speed_cameras.json */,
 			);
 			path = Resources;
 			sourceTree = SOURCE_ROOT;
@@ -154,6 +162,7 @@
 			isa = PBXGroup;
 			children = (
 				ECF3FE2FE2C533E3DC6FBF77 /* BusinessLogicCoverageTests.swift */,
+				6FB61FF6DCB9424897D9B54F0F1422C2 /* SpeedCameraTests.swift */,
 			);
 			name = DriveAssistantTests;
 			sourceTree = "<group>";
@@ -240,6 +249,7 @@
 				00000000000000000000002A /* Assets.xcassets in Resources */,
 				00000000000000000000004B /* vn_adas_unified_ios16.mlpackage in Resources */,
 				000000000000000000000061 /* ufldv2_lane_ios16.mlpackage in Resources */,
+				985632FCBCFD4A6CB59C3F365FB68685 /* vn_speed_cameras.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -276,6 +286,7 @@
 				00000000000000000000003A /* LaneDetector.swift in Sources */,
 				5F5E8E7F6FDA2B0BB2974CF7 /* TrafficSignDetector.swift in Sources */,
 				B4A2F1C9E8D3A7B6C5D4E3F2 /* RoadMetadataService.swift in Sources */,
+				4261DC906FEE40CFB19E1F328D9114A0 /* SpeedCameraStore.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -289,6 +300,7 @@
 				00000000000000000000005B /* RoadMetadataParsingTests.swift in Sources */,
 				00000000000000000000005C /* LaneAndMotionTests.swift in Sources */,
 				357059DEE8352D5C368240BC /* BusinessLogicCoverageTests.swift in Sources */,
+				6FB61FF6DCB9424897D9B54F0F1422C1 /* SpeedCameraTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

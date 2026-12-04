@@ -1,0 +1,162 @@
+[
+  {
+    "id": "vn_hcm_ql1_km12",
+    "lat": 10.762622,
+    "lon": 106.660172,
+    "heading": 90.0,
+    "speedLimit": 80,
+    "name": "QL1 Km12 - Phường Linh Xuân"
+  },
+  {
+    "id": "vn_hcm_ql1_km18",
+    "lat": 10.803456,
+    "lon": 106.675891,
+    "heading": 90.0,
+    "speedLimit": 80,
+    "name": "QL1 Km18 - Phường Hiệp Thành"
+  },
+  {
+    "id": "vn_hcm_ql22_km8",
+    "lat": 10.776944,
+    "lon": 106.642778,
+    "heading": 45.0,
+    "speedLimit": 60,
+    "name": "QL22 Km8 - Khu vực Gò Vấp"
+  },
+  {
+    "id": "vn_hn_qh1_km5",
+    "lat": 21.028511,
+    "lon": 105.854233,
+    "heading": 0.0,
+    "speedLimit": 60,
+    "name": "QH1 Km5 - Cầu Giấy"
+  },
+  {
+    "id": "vn_hn_qh1_km10",
+    "lat": 21.005678,
+    "lon": 105.832145,
+    "heading": 180.0,
+    "speedLimit": 60,
+    "name": "QH1 Km10 - Thanh Xuân"
+  },
+  {
+    "id": "vn_hn_ql5_km2",
+    "lat": 21.083333,
+    "lon": 105.783333,
+    "heading": 45.0,
+    "speedLimit": 80,
+    "name": "QL5 Km2 - Từ Liêm"
+  },
+  {
+    "id": "vn_hn_ql5_km15",
+    "lat": 21.166667,
+    "lon": 105.750000,
+    "heading": 45.0,
+    "speedLimit": 80,
+    "name": "QL5 Km15 - Phú Xuyên"
+  },
+  {
+    "id": "vn_dn_ql1_km800",
+    "lat": 16.067778,
+    "lon": 108.220833,
+    "heading": 90.0,
+    "speedLimit": 80,
+    "name": "QL1 Km800 - Đà Nẵng - Hòa Vang"
+  },
+  {
+    "id": "vn_dn_ql1_km805",
+    "lat": 16.050000,
+    "lon": 108.233333,
+    "heading": 90.0,
+    "speedLimit": 80,
+    "name": "QL1 Km805 - Đà Nẵng - Cẩm Lệ"
+  },
+  {
+    "id": "vn_hcm_dt743_km3",
+    "lat": 10.735556,
+    "lon": 106.681944,
+    "heading": 0.0,
+    "speedLimit": 60,
+    "name": "ĐT743 Km3 - Hóc Môn"
+  },
+  {
+    "id": "vn_hcm_dt747_km1",
+    "lat": 10.720000,
+    "lon": 106.700000,
+    "heading": 270.0,
+    "speedLimit": 60,
+    "name": "ĐT747 Km1 - Bình Chánh"
+  },
+  {
+    "id": "vn_hcm_blx_km0",
+    "lat": 10.762622,
+    "lon": 106.660172,
+    "heading": 180.0,
+    "speedLimit": 80,
+    "name": "Biên Hòa - Long Khánh Km0"
+  },
+  {
+    "id": "vn_hcm_blx_km25",
+    "lat": 10.983333,
+    "lon": 106.850000,
+    "heading": 180.0,
+    "speedLimit": 80,
+    "name": "Biên Hòa - Long Khánh Km25"
+  },
+  {
+    "id": "vn_hn_ct_km5",
+    "lat": 21.000000,
+    "lon": 105.750000,
+    "heading": 0.0,
+    "speedLimit": 100,
+    "name": "Cao tốc Hà Nội - Hải Phòng Km5"
+  },
+  {
+    "id": "vn_hn_ct_km15",
+    "lat": 20.916667,
+    "lon": 105.783333,
+    "heading": 0.0,
+    "speedLimit": 100,
+    "name": "Cao tốc Hà Nội - Hải Phòng Km15"
+  },
+  {
+    "id": "vn_hcm_ct_km10",
+    "lat": 10.900000,
+    "lon": 106.650000,
+    "heading": 180.0,
+    "speedLimit": 100,
+    "name": "Cao tốc TP.HCM - Long Thành Km10"
+  },
+  {
+    "id": "vn_hcm_ct_km30",
+    "lat": 10.716667,
+    "lon": 106.800000,
+    "heading": 180.0,
+    "speedLimit": 100,
+    "name": "Cao tốc TP.HCM - Long Thành Km30"
+  },
+  {
+    "id": "vn_vungtau_ql51_km40",
+    "lat": 10.383333,
+    "lon": 107.100000,
+    "heading": 270.0,
+    "speedLimit": 80,
+    "name": "QL51 Km40 - Vũng Tàu"
+  },
+  {
+    "id": "vn_cantho_ql1_km1750",
+    "lat": 10.033333,
+    "lon": 105.783333,
+    "heading": 90.0,
+    "speedLimit": 80,
+    "name": "QL1 Km1750 - Cần Thơ"
+  },
+  {
+    "id": "vn_cantho_ql1_km1765",
+    "lat": 10.016667,
+    "lon": 105.800000,
+    "heading": 90.0,
+    "speedLimit": 80,
+    "name": "QL1 Km1765 - Cần Thơ"
+  }
+]
