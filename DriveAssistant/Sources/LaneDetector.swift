@@ -64,6 +64,7 @@ final class LaneDetector: ObservableObject {
     private var lastModeChangeTime: TimeInterval = 0
     private var lastLaneDebugLogTime: TimeInterval = 0  // periodic ldws_debug logging every 2.0s
     private var lastUFLDv2DetailLogTime: TimeInterval = 0  // throttled UFLDv2 detail log (1.0s)
+    private var lastStationaryLogTime: TimeInterval = 0  // throttled stationary skip log (2.0s)
     private var lastMeanLuma: Double = 0
     private var lastLumaStdDev: Double = 0
 
@@ -217,6 +218,28 @@ final class LaneDetector: ObservableObject {
         let image = CIImage(cvPixelBuffer: pixelBuffer)
         let width = CVPixelBufferGetWidth(pixelBuffer)
         let height = CVPixelBufferGetHeight(pixelBuffer)
+
+        // Gate inference when stationary (speed < 5 km/h) — eliminates idle lane drift when parked
+        // and reduces thermal load (thermalState fair → nominal)
+        if speedKMPH < 5.0 {
+            let now = CACurrentMediaTime()
+            if now - lastStationaryLogTime >= 2.0 {
+                lastStationaryLogTime = now
+                Task { [weak self] in
+                    await self?.diagnostics?.record(type: "ldws_debug", details: "skip=stationary speedKMPH=\(String(format: "%.1f", speedKMPH))")
+                }
+            }
+            // Reset EMA and confidence to 0, return static trapezoid via grace window
+            stateLock.lock()
+            internalLeftLanePoints = []
+            internalRightLanePoints = []
+            internalLeftLaneConfidence = 0
+            internalRightLaneConfidence = 0
+            framesSinceConfidentLeft = 0
+            framesSinceConfidentRight = 0
+            stateLock.unlock()
+            return
+        }
 
         // Fast luma-contrast gate: reject flat/covered frames before UFLDv2
         let (contrastPassed, meanLuma, lumaStdDev) = hasSufficientImageContrast(pixelBuffer)

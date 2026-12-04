@@ -899,25 +899,34 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
             trackingLock.lock()
             self.trackedBox = nil
             trackingLock.unlock()
-            
+
             pendingBox = nil
             pendingBoxFrames = 0
             Task { await diagnostics?.record(type: "target_switched", details: "newBox=\(candidate.0.debugDescription), confidence=\(candidate.1), label=\(candidate.2)") }
-            // Oncoming lane suspect diagnostic
+            // Oncoming lane suspect diagnostic — tighten threshold to 0.10 (was 0.035)
+            // Use dynamic left edge when UFLDv2 has high confidence (>0.5)
             let laneOffset = currentLaneCenterOffsetX
-            if candidate.0.midX < (0.5 + laneOffset) - 0.035 {
-                Task { await diagnostics?.record(type: "oncoming_lane_suspect", details: "midX=\(String(format: "%.3f", candidate.0.midX)), box=\(candidate.0.debugDescription), laneOffset=\(String(format: "%.3f", laneOffset)), confidence=\(candidate.1), label=\(candidate.2)") }
+            let leftLaneConf = laneDetector?.leftLaneConfidence ?? 0
+            let frameSize = cameraFrameSize
+            let dynamicLeftEdge = (leftLaneConf > 0.5 && frameSize.width > 0) ? (laneDetector?.getLaneEdgesAtY(0.95, imageSize: frameSize)?.left ?? 0) : 0
+            let suspectThreshold = dynamicLeftEdge > 0 ? dynamicLeftEdge : ((0.5 + laneOffset) - 0.10)
+            if candidate.0.midX < suspectThreshold {
+                Task { await diagnostics?.record(type: "oncoming_lane_suspect", details: "midX=\(String(format: "%.3f", candidate.0.midX)), box=\(candidate.0.debugDescription), laneOffset=\(String(format: "%.3f", laneOffset)), dynamicLeftEdge=\(String(format: "%.3f", dynamicLeftEdge)), confidence=\(candidate.1), label=\(candidate.2)") }
             }
             return candidate
         }
         pendingBox = nil
         pendingBoxFrames = 0
         let candidate = closestVehicle(in: observations)
-        // Oncoming lane suspect diagnostic for first selection
+        // Oncoming lane suspect diagnostic for first selection — tighten threshold to 0.10
         if let candidate {
             let laneOffset = currentLaneCenterOffsetX
-            if candidate.0.midX < (0.5 + laneOffset) - 0.035 {
-                Task { await diagnostics?.record(type: "oncoming_lane_suspect", details: "midX=\(String(format: "%.3f", candidate.0.midX)), box=\(candidate.0.debugDescription), laneOffset=\(String(format: "%.3f", laneOffset)), confidence=\(candidate.1), label=\(candidate.2)") }
+            let leftLaneConf = laneDetector?.leftLaneConfidence ?? 0
+            let frameSize = cameraFrameSize
+            let dynamicLeftEdge = (leftLaneConf > 0.5 && frameSize.width > 0) ? (laneDetector?.getLaneEdgesAtY(0.95, imageSize: frameSize)?.left ?? 0) : 0
+            let suspectThreshold = dynamicLeftEdge > 0 ? dynamicLeftEdge : ((0.5 + laneOffset) - 0.10)
+            if candidate.0.midX < suspectThreshold {
+                Task { await diagnostics?.record(type: "oncoming_lane_suspect", details: "midX=\(String(format: "%.3f", candidate.0.midX)), box=\(candidate.0.debugDescription), laneOffset=\(String(format: "%.3f", laneOffset)), dynamicLeftEdge=\(String(format: "%.3f", dynamicLeftEdge)), confidence=\(candidate.1), label=\(candidate.2)") }
             }
         }
         return candidate
