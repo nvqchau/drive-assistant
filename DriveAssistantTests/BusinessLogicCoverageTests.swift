@@ -359,6 +359,16 @@ final class BusinessLogicCoverageTests: XCTestCase {
 
         // Verify all conditional branches executed without crash
         XCTAssertTrue(true, "All SettingsView conditional branches rendered successfully")
+
+        // Clean up UIWindow & UIHostingController to prevent leaks across test suites
+        windowVN.isHidden = true
+        windowVN.rootViewController = nil
+    }
+
+    override func tearDown() {
+        model = nil
+        cancellables = nil
+        super.tearDown()
     }
 
     // MARK: - TC-08: LocationManager Stationary Indoor And Moving Fixes

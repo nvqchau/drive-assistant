@@ -42,6 +42,10 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         }
     }
 
+    // Static cache for shared VNCoreMLModel (loaded once per process)
+    private static var sharedVisionModel: VNCoreMLModel?
+    private static let modelLock = NSLock()
+
     let session = AVCaptureSession()
     private let output = AVCaptureVideoDataOutput()
     @Published var currentSpeedKMPH: Double = 0
@@ -189,6 +193,16 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
     }
 
     private func loadModelAsync() {
+        // Fast path: use statically cached model if already loaded
+        if let cached = Self.sharedVisionModel {
+            DispatchQueue.main.async {
+                self.visionModel = cached
+                self.isModelReady = true
+                self.logger.info("Unified ADAS model loaded from static cache")
+            }
+            return
+        }
+
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self else { return }
             let modelConfiguration = MLModelConfiguration()
@@ -199,10 +213,15 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
                 if let modelURL = Bundle.main.url(forResource: "vn_adas_unified_ios16", withExtension: ext),
                    let model = try? MLModel(contentsOf: modelURL, configuration: modelConfiguration),
                    let visionModel = try? VNCoreMLModel(for: model) {
+                    // Cache for all future instances
+                    Self.modelLock.lock()
+                    Self.sharedVisionModel = visionModel
+                    Self.modelLock.unlock()
+
                     DispatchQueue.main.async {
                         self.visionModel = visionModel
                         self.isModelReady = true
-                        self.logger.info("Unified ADAS model loaded and ready from .\(ext)")
+                        self.logger.info("Unified ADAS model loaded and cached from .\(ext)")
                     }
                     loaded = true
                     break

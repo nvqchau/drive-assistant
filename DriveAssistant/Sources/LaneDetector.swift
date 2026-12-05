@@ -22,6 +22,11 @@ final class LaneDetector: ObservableObject {
     private var ufldv2Model: MLModel?
     private var ufldv2VisionModel: VNCoreMLModel?
 
+    // Static cache for shared MLModel/VNCoreMLModel (loaded once per process)
+    private static var sharedUFLDv2Model: MLModel?
+    private static var sharedUFLDv2VisionModel: VNCoreMLModel?
+    private static let modelLock = NSLock()
+
     struct LaneState {
         let leftLanePoints: [CGPoint]
         let rightLanePoints: [CGPoint]
@@ -136,6 +141,14 @@ final class LaneDetector: ObservableObject {
     }
 
     private func loadUFLDv2Model() {
+        // Fast path: use statically cached models if already loaded
+        if let cachedModel = Self.sharedUFLDv2Model, let cachedVisionModel = Self.sharedUFLDv2VisionModel {
+            ufldv2Model = cachedModel
+            ufldv2VisionModel = cachedVisionModel
+            logger.info("UFLDv2 model loaded from static cache")
+            return
+        }
+
         let config = MLModelConfiguration()
         #if targetEnvironment(simulator)
         config.computeUnits = .cpuOnly
@@ -151,7 +164,13 @@ final class LaneDetector: ObservableObject {
                 if let visionModel = try? VNCoreMLModel(for: model) {
                     ufldv2VisionModel = visionModel
                 }
-                logger.info("UFLDv2 model loaded from .\(ext) on \(config.computeUnits == .cpuOnly ? "CPU" : "ANE")")
+                // Cache for all future instances
+                Self.modelLock.lock()
+                Self.sharedUFLDv2Model = ufldv2Model
+                Self.sharedUFLDv2VisionModel = ufldv2VisionModel
+                Self.modelLock.unlock()
+
+                logger.info("UFLDv2 model loaded and cached from .\(ext) on \(config.computeUnits == .cpuOnly ? "CPU" : "ANE")")
                 break
             }
         }

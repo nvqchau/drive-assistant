@@ -874,6 +874,10 @@ final class VideoReplayTests: XCTestCase {
 
         // Verify temp file cleaned up
         XCTAssertFalse(FileManager.default.fileExists(atPath: tempURL.path), "Temporary file should be cleaned up")
+
+        // Clean up UIWindow & UIHostingController to prevent leaks across test suites
+        window.isHidden = true
+        window.rootViewController = nil
     }
 
     // MARK: - Innermost Ego-Rail Selection & Zig-Zag Smoothing Tests
