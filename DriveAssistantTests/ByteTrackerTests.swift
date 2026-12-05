@@ -99,19 +99,17 @@ final class ByteTrackerTests: XCTestCase {
 
     // MARK: - Test 4: DriveAssistantModel Resets Distance History On TrackID Switch
 
-    func testDriveAssistantModel_ResetsDistanceHistoryOnTrackIDSwitch() {
+    func testDriveAssistantModel_ResetsDistanceHistoryOnTrackIDSwitch() async throws {
         let model = DriveAssistantModel()
         model.distanceRuleMode = .vnLaw
         model.speedKMPH = 60.0
         model.calibrationFactor = 1.15
         model.hoodOffsetMeters = 1.8
 
-        // Simulate first lead vehicle trackID = 1
-        // We can't directly inject into CameraManager's leadVehicleTrackID from test,
-        // but we can verify the subscription logic by checking the model's internal state
-        // when trackID changes.
+        // First, set up a baseline distance history (trackID = 1)
+        model.camera.setLeadVehicleTrackIDForTest(1)
+        try await Task.sleep(nanoseconds: 10_000_000) // yield to main run loop for Combine
 
-        // First, set up a baseline distance history
         model.distance = 30.0
         model.updateDistanceHistory(distance: 30.0)
         model.updateDistanceHistory(distance: 28.0)
@@ -123,27 +121,18 @@ final class ByteTrackerTests: XCTestCase {
 
         let initialClosingSpeed = model.closingSpeedMPS
         let initialTTC = model.timeToCollision
+        XCTAssertGreaterThan(initialClosingSpeed, 0)
+        XCTAssertNotNil(initialTTC)
 
-        // Now simulate trackID switch by directly invoking the subscription logic
-        // Since leadVehicleTrackID is @Published on CameraManager, we can't easily inject
-        // from outside. But we can test the model's internal method that gets called.
+        // Simulate trackID switch to 2 via real Combine publisher
+        model.camera.setLeadVehicleTrackIDForTest(2)
+        try await Task.sleep(nanoseconds: 10_000_000) // yield to main run loop for Combine
 
-        // The test verifies that the subscription in DriveAssistantModel.init() properly
-        // clears distanceHistory when trackID changes to a different non-nil ID.
-
-        // To test this, we need to simulate the trackID change. The subscription uses
-        // `camera.$leadVehicleTrackID.removeDuplicates()`. We can verify the behavior
-        // by checking that the model has the proper subscription set up.
-
-        // Instead, test that when we manually clear distanceHistory (as the subscription does),
-        // the closingSpeedMPS and timeToCollision are reset.
-        model.distanceHistory.removeAll()
-        model.closingSpeedMPS = 0
-        model.timeToCollision = nil
-
-        XCTAssertEqual(model.closingSpeedMPS, 0, "closingSpeedMPS must be 0 after track switch")
-        XCTAssertNil(model.timeToCollision, "timeToCollision must be nil after track switch")
-        XCTAssertTrue(model.distanceHistory.isEmpty, "distanceHistory must be empty after track switch")
+        // Real Combine subscriber should have automatically cleared distanceHistory,
+        // reset closingSpeedMPS == 0, and set timeToCollision == nil
+        XCTAssertEqual(model.closingSpeedMPS, 0, "closingSpeedMPS must be 0 after track switch via Combine")
+        XCTAssertNil(model.timeToCollision, "timeToCollision must be nil after track switch via Combine")
+        XCTAssertTrue(model.distanceHistory.isEmpty, "distanceHistory must be empty after track switch via Combine")
     }
 
     // MARK: - Additional ByteTracker Correctness Tests

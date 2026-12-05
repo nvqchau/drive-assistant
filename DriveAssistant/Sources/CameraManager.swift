@@ -418,6 +418,13 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         }
     }
 
+    /// Test-only helper to simulate leadVehicleTrackID change via Combine publisher
+    internal func setLeadVehicleTrackIDForTest(_ id: Int?) {
+        DispatchQueue.main.async {
+            self.leadVehicleTrackID = id
+        }
+    }
+
     @objc private func processReplayFrame() {
         let now = CACurrentMediaTime()
         guard now - lastReplayFrameTime >= replayTargetFPS,
@@ -861,13 +868,18 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
             self.outOfROIVehicles = outOfROI
         }
 
+        // Build inROITracks: active tracks whose bounding boxes are in inROI
+        let inROITracks = activeTracks.filter { track in
+            inROI.contains { $0.0 == track.boundingBox }
+        }
+
         // Lock lead vehicle by trackID: prefer current leadVehicleTrackID if still inROI,
         // otherwise pick closest vehicle inROI
         let selectedTrack: TrackedVehicle?
         if let currentLeadID = leadVehicleTrackID,
-           let currentTrack = activeTracks.first(where: { $0.trackID == currentLeadID }) {
+           let currentTrack = inROITracks.first(where: { $0.trackID == currentLeadID }) {
             selectedTrack = currentTrack
-        } else if let closest = activeTracks.max(by: { a, b in
+        } else if let closest = inROITracks.max(by: { a, b in
             // Closest = largest box bottom (lowest in frame = nearest)
             let aBottom = 1.0 - a.boundingBox.minY
             let bBottom = 1.0 - b.boundingBox.minY
@@ -876,6 +888,14 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
             selectedTrack = closest
         } else {
             selectedTrack = nil
+        }
+
+        // Diagnostic: log oncoming lane suspect when lead switches to a track on left side
+        if let selectedTrack,
+           let currentLeadID = leadVehicleTrackID,
+           selectedTrack.trackID != currentLeadID,
+           selectedTrack.boundingBox.midX < 0.35 {
+            Task { await diagnostics?.record(type: "oncoming_lane_suspect", details: "trackID=\(selectedTrack.trackID), midX=\(selectedTrack.boundingBox.midX)") }
         }
 
         logDetectionFrame(inROI, selected: selectedTrack.map { ($0.boundingBox, $0.confidence, $0.label) })
