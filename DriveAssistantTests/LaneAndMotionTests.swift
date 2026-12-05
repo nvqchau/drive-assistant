@@ -726,6 +726,55 @@ final class VideoReplayTests: XCTestCase {
             "Camera authorization status should match system")
     }
 
+    func testStopVideoReplay_ResetsLaneCarpetToStaticFallback() async {
+        // Inject LaneDetector into CameraManager (normally done by DriveAssistantModel)
+        let detector = LaneDetector()
+        cameraManager.laneDetector = detector
+
+        // Inject active dynamic lane points (confidence = 0.8, non-empty points)
+        let leftPoints = [
+            CGPoint(x: 0.45, y: 0.38),
+            CGPoint(x: 0.42, y: 0.55),
+            CGPoint(x: 0.40, y: 0.70),
+            CGPoint(x: 0.38, y: 0.80),
+            CGPoint(x: 0.36, y: 0.95)
+        ]
+        let rightPoints = [
+            CGPoint(x: 0.59, y: 0.38),
+            CGPoint(x: 0.62, y: 0.55),
+            CGPoint(x: 0.64, y: 0.70),
+            CGPoint(x: 0.66, y: 0.80),
+            CGPoint(x: 0.68, y: 0.95)
+        ]
+        detector.setTestLaneState(leftPoints: leftPoints, rightPoints: rightPoints, leftConfidence: 0.8, rightConfidence: 0.8)
+
+        // Allow async publish to complete
+        await waitForMainQueue()
+
+        // Verify dynamic lanes are active before stopVideoReplay
+        XCTAssertFalse(detector.leftLanePoints.isEmpty, "Left lane points should be active before stop")
+        XCTAssertFalse(detector.rightLanePoints.isEmpty, "Right lane points should be active before stop")
+        XCTAssertEqual(detector.leftLaneConfidence, 0.8, accuracy: 0.01, "Left confidence should be 0.8 before stop")
+        XCTAssertEqual(detector.rightLaneConfidence, 0.8, accuracy: 0.01, "Right confidence should be 0.8 before stop")
+
+        // Call stopVideoReplay
+        cameraManager.stopVideoReplay()
+        await waitForMainQueue()
+
+        // Assert LaneDetector published state is reset to static fallback (empty/zero)
+        XCTAssertTrue(detector.leftLanePoints.isEmpty, "Left lane points should be empty after stopVideoReplay")
+        XCTAssertTrue(detector.rightLanePoints.isEmpty, "Right lane points should be empty after stopVideoReplay")
+        XCTAssertEqual(detector.leftLaneConfidence, 0, "Left confidence should be 0 after stopVideoReplay")
+        XCTAssertEqual(detector.rightLaneConfidence, 0, "Right confidence should be 0 after stopVideoReplay")
+
+        // Also verify lead vehicle state is cleared
+        XCTAssertNil(cameraManager.leadVehicleBox, "Lead vehicle box should be nil after stopVideoReplay")
+        XCTAssertNil(cameraManager.leadVehicleDistance, "Lead vehicle distance should be nil after stopVideoReplay")
+        XCTAssertEqual(cameraManager.leadVehicleConfidence, 0, "Lead vehicle confidence should be 0 after stopVideoReplay")
+        XCTAssertTrue(cameraManager.inROIVehicles.isEmpty, "inROIVehicles should be empty after stopVideoReplay")
+        XCTAssertTrue(cameraManager.outOfROIVehicles.isEmpty, "outOfROIVehicles should be empty after stopVideoReplay")
+    }
+
     func testVideoReplay_ExtractsFramesFromGeneratedMP4() async throws {
         // Create 640x360 H.264 MP4 using AVAssetWriter
         let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("test_replay_\(UUID().uuidString).mp4")

@@ -403,10 +403,18 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         latestFramePixelBuffer = nil
         frameLock.unlock()
 
+        // Reset LaneDetector dynamic lanes so stale LaneCarpet never persists on live HUD
+        laneDetector?.resetDynamicLanes()
+
         // Reset ByteTracker so stale tracks never leak across video replays
         byteTracker.reset()
         DispatchQueue.main.async {
             self.leadVehicleTrackID = nil
+            self.leadVehicleBox = nil
+            self.leadVehicleDistance = nil
+            self.leadVehicleConfidence = 0
+            self.inROIVehicles = []
+            self.outOfROIVehicles = []
         }
     }
 

@@ -238,6 +238,18 @@ final class LaneDetector: ObservableObject {
             framesSinceConfidentLeft = 0
             framesSinceConfidentRight = 0
             stateLock.unlock()
+
+            // Immediately reset @Published properties so LaneCarpet snaps back to static fallback
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.leftLanePoints = []
+                self.rightLanePoints = []
+                self.leftLaneConfidence = 0
+                self.rightLaneConfidence = 0
+                self.isLaneDetectionActive = false
+                self.departureState = .none
+                self.departureAlertActive = false
+            }
             return
         }
 
@@ -1351,6 +1363,32 @@ extension LaneDetector {
         departureState = .none
         departureAlertActive = false
         isSpeedGated = false
+    }
+
+    /// Immediately clears dynamic lane state and EMA so LaneCarpet snaps back to static fallback trapezoid.
+    /// Called when stopping video replay to prevent stale dynamic lanes from persisting on live HUD.
+    internal func resetDynamicLanes() {
+        stateLock.lock()
+        emaLeftLane = nil
+        emaRightLane = nil
+        internalLeftLanePoints = []
+        internalRightLanePoints = []
+        internalLeftLaneConfidence = 0
+        internalRightLaneConfidence = 0
+        framesSinceConfidentLeft = 0
+        framesSinceConfidentRight = 0
+        stateLock.unlock()
+
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.leftLanePoints = []
+            self.rightLanePoints = []
+            self.leftLaneConfidence = 0
+            self.rightLaneConfidence = 0
+            self.isLaneDetectionActive = false
+            self.departureState = .none
+            self.departureAlertActive = false
+        }
     }
 
     // MARK: - Test Helpers
