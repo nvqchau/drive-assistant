@@ -329,4 +329,88 @@ final class SpeedCameraTests: XCTestCase {
         // Both should be able to trigger (different camera IDs)
         XCTAssertTrue(true, "Different camera IDs have independent cooldowns")
     }
+
+    // MARK: - Hybrid Payload Parsing Tests
+
+    func testHybridPayloadParsing_VersionedOTAAndOverpassJSON() throws {
+        // Test 1: Versioned OTA payload
+        let versionedJSON = """
+        {
+            "version": 20261205,
+            "cameras": [
+                {"id": "vn_test_1", "lat": 10.0, "lon": 106.0, "heading": 90.0, "speedLimit": 80, "name": "Test Camera 1"},
+                {"id": "vn_test_2", "lat": 10.1, "lon": 106.1, "heading": null, "speedLimit": 60, "name": "Test Camera 2"}
+            ]
+        }
+        """.data(using: .utf8)!
+
+        let (version, cameras) = try SpeedCameraStore.parseCameraPayload(versionedJSON)
+        XCTAssertEqual(version, 20261205)
+        XCTAssertEqual(cameras.count, 2)
+        XCTAssertEqual(cameras[0].id, "vn_test_1")
+        XCTAssertEqual(cameras[1].heading, nil)
+
+        // Test 2: Flat array payload (legacy format)
+        let flatJSON = """
+        [
+            {"id": "vn_flat_1", "lat": 21.0, "lon": 105.0, "heading": 0.0, "speedLimit": 60, "name": "Flat Camera 1"}
+        ]
+        """.data(using: .utf8)!
+
+        let (flatVersion, flatCameras) = try SpeedCameraStore.parseCameraPayload(flatJSON)
+        XCTAssertEqual(flatVersion, 0) // legacy format has version 0
+        XCTAssertEqual(flatCameras.count, 1)
+        XCTAssertEqual(flatCameras[0].id, "vn_flat_1")
+
+        // Test 3: Overpass API response parsing
+        let overpassJSON = """
+        {
+            "elements": [
+                {
+                    "type": "node",
+                    "id": 123456789,
+                    "lat": 16.39885,
+                    "lon": 107.69412,
+                    "tags": {
+                        "highway": "speed_camera",
+                        "maxspeed": "60",
+                        "direction": "90",
+                        "name": "QL1A Test Camera"
+                    }
+                },
+                {
+                    "type": "node",
+                    "id": 987654321,
+                    "lat": 10.762622,
+                    "lon": 106.660172,
+                    "tags": {
+                        "enforcement": "maxspeed",
+                        "maxspeed": "80",
+                        "description": "QL1 Km12"
+                    }
+                },
+                {
+                    "type": "node",
+                    "id": 111222333,
+                    "lat": 10.0,
+                    "lon": 106.0,
+                    "tags": {
+                        "man_made": "surveillance",
+                        "surveillance:type": "camera",
+                        "surveillance": "indoor"
+                    }
+                }
+            ]
+        }
+        """.data(using: .utf8)!
+
+        let overpassCameras = try SpeedCameraStore.parseOverpassCameraResponse(overpassJSON)
+        XCTAssertEqual(overpassCameras.count, 2, "Indoor surveillance camera should be filtered out")
+        XCTAssertEqual(overpassCameras[0].id, "osm_vn_123456789")
+        XCTAssertEqual(overpassCameras[0].heading, 90.0)
+        XCTAssertEqual(overpassCameras[0].speedLimit, 60)
+        XCTAssertEqual(overpassCameras[1].id, "osm_vn_987654321")
+        XCTAssertEqual(overpassCameras[1].speedLimit, 80)
+        XCTAssertNil(overpassCameras[1].heading) // no direction tag
+    }
 }
