@@ -36,8 +36,11 @@ final class AlertManager {
         if let interruptionObserver {
             NotificationCenter.default.removeObserver(interruptionObserver)
         }
-        audioEngine.stop()
-        engineStarted = false
+        // Only stop audioEngine if it was actually started (prevents HALC_ProxyIOContext overload on headless Simulator)
+        if engineStarted {
+            audioEngine.stop()
+            engineStarted = false
+        }
     }
 
     private func configureAudioSession() {

@@ -120,7 +120,8 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
     override init() {
         super.init()
         updateCachedOrientation(for: UIDevice.current.orientation)
-        UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+        // DO NOT call UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+        // It crashes on iOS 26 Simulator when deinit runs on background thread
         orientationObserver = NotificationCenter.default.addObserver(
             forName: UIDevice.orientationDidChangeNotification,
             object: nil,
@@ -256,12 +257,28 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         if let thermalObserver {
             NotificationCenter.default.removeObserver(thermalObserver)
         }
-        UIDevice.current.endGeneratingDeviceOrientationNotifications()
+        // DO NOT call UIDevice.current.endGeneratingDeviceOrientationNotifications()
+        // It crashes on iOS 26 Simulator when deinit runs on background thread
 
-        // Clean up replay resources
-        stopVideoReplayInternal()
+        // Clean up replay resources - inline to avoid @Published property access from deinit
+        replayDisplayLink?.invalidate()
+        replayDisplayLink = nil
 
-        // Clean up retained pixel buffer - no need to manually release in modern Swift
+        if let observer = replayEndObserver {
+            NotificationCenter.default.removeObserver(observer)
+            replayEndObserver = nil
+        }
+
+        replayPlayer?.pause()
+        replayPlayer = nil
+        replayPlayerItem = nil
+        videoOutput = nil
+
+        if let tempURL = temporaryReplayURL {
+            try? FileManager.default.removeItem(at: tempURL)
+            temporaryReplayURL = nil
+        }
+
         frameLock.lock()
         latestFramePixelBuffer = nil
         frameLock.unlock()

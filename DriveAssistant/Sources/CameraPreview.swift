@@ -56,7 +56,9 @@ final class PreviewView: UIView {
         }
         logger.info("Preview created; bounds=\(self.bounds.debugDescription, privacy: .public)")
 
-        UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+        // DO NOT call UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+        // It crashes on iOS 26 Simulator when deinit runs on background thread
+        // PreviewView.layoutSubviews() handles orientation via camera.updateVideoOrientation()
         orientationObserver = NotificationCenter.default.addObserver(
             forName: UIDevice.orientationDidChangeNotification,
             object: nil,
@@ -94,7 +96,8 @@ final class PreviewView: UIView {
         if let replayObserver {
             NotificationCenter.default.removeObserver(replayObserver)
         }
-        UIDevice.current.endGeneratingDeviceOrientationNotifications()
+        // DO NOT call UIDevice.current.endGeneratingDeviceOrientationNotifications()
+        // It crashes on iOS 26 Simulator when deinit runs on background thread
         videoPlayerLayer?.removeFromSuperlayer()
         videoPlayerLayer = nil
     }
