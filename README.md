@@ -1,6 +1,14 @@
-# DriveAssistant
+# DriveAssistant — Vietnam-Aware AI Dashcam & ADAS for iOS
 
 [![Build DriveAssistant IPA](https://github.com/nvqchau/drive-assistant/actions/workflows/build-ipa.yml/badge.svg)](https://github.com/nvqchau/drive-assistant/actions/workflows/build-ipa.yml)
+![Platform](https://img.shields.io/badge/Platform-iOS_16.0%2B-000000?logo=apple&logoColor=white)
+![Swift](https://img.shields.io/badge/Swift-5.7%2B-F05138?logo=swift&logoColor=white)
+![CoreML](https://img.shields.io/badge/CoreML-Traffic--86--Class_%7C_UFLDv2-34C759?logo=apple&logoColor=white)
+![Tests](https://img.shields.io/badge/Unit_Tests-116_Passed-brightgreen)
+![Coverage](https://img.shields.io/badge/Coverage-61.13%25-yellow)
+![Region](https://img.shields.io/badge/Traffic_Rules-Vietnam_TT38-DA251D)
+![GitHub last commit](https://img.shields.io/github/last-commit/nvqchau/drive-assistant?color=blue)
+
 
 **DriveAssistant** is an experimental native iOS ADAS prototype built with **Swift**, **SwiftUI**, **AVFoundation**, **Vision**, **CoreML**, **CoreImage**, and **CoreMotion**. It uses the rear camera and GPS speed to estimate the distance to the closest detected vehicle ahead, visualize a dynamic forward-lane carpet with lane-departure warnings, warn when the gap falls below the configured threshold, and recognizes Vietnam traffic signs via a custom CoreML model to alert on overspeed and auto-clear stale limits.
 
@@ -121,6 +129,32 @@
 
 ---
 
+## Key Capabilities
+
+### 1. Dual-Model Apple Neural Engine Pipeline
+* **Unified Object & Traffic Sign Detector (`vn_adas_unified_ios16.mlpackage`):** Single-pass YOLOv8 86-class CoreML model detecting vehicles (`car`, `truck`, `bus`, `motorcycle`) and 82 Vietnamese traffic sign classes at ~13 ms/frame. Thermal-aware throttling (4 Hz nominal, 2 Hz on fair/serious, paused at critical).
+* **Dedicated Deep Lane Detector (`ufldv2_lane_ios16.mlpackage`):** CULane-trained **UFLDv2 ResNet18** row-anchor neural network (`crop_ratio = 0.6`, 72 row anchors × 4 channels) with innermost ego-rail selection, outlier zig-zag regularization, EMA smoothing, and single-line perspective synthesis.
+* **Hybrid YOLO + Vision OCR (`TrafficSignDetector`):** Expands detected P.127 speed-limit bbox by 15%, runs `VNRecognizeTextRequest` (fast, `vi-VN`/`en-US`) on cropped pixel buffer, parses valid speed tokens (`10–120 km/h`). Immediate confirm on high confidence (≥0.45) or OCR match; otherwise 2-frame consecutive confirmation.
+
+### 2. Vietnam Traffic Law Engine (`TT38/2023/TT-BGTVT`) & Map Intelligence
+* **Dynamic Safe Following Distance:** Enforces statutory following gaps (`35m` at 60 km/h, `55m` at 80 km/h, `70m` at 100 km/h, `100m` above 100 km/h) with automatic **1.3× wet-road multiplier** driven by real-time **Open-Meteo** precipitation data.
+* **Automatic Statutory Speed Limits:** Combines `CLGeocoder` Vietnamese administrative boundary resolution (*Phường / Thị trấn* vs. *Xã*) with **OpenStreetMap Overpass API** divided-road lookup to apply **50 / 60 / 80 / 90 km/h** defaults when no explicit `P.127` sign is active, honoring `DP.134` / `DP.135` end-of-restriction signs and dual time/distance camera precedence (`> 5 min` and `> 2 km`).
+
+### 3. 4-Tier Hybrid Vietnam Speed Camera Alerts (`SpeedCameraStore`)
+* **Tier 0 — User-Pinned Cameras:** One-tap pinning of new speed cameras at current GPS coordinates, heading, and speed limit (`Documents/SpeedCameras/user_pinned_cameras.json`), highest priority — never overwritten by OTA or Overpass syncs.
+* **Tier 1 — Bundled Offline Database (`vn_speed_cameras.json`):** Pre-packaged nationwide Vietnamese speed camera coordinates for zero-connectivity reliability.
+* **Tier 2 — GitHub OTA Versioned Sync:** Background 24-hour version check against `data/vn_speed_cameras.json` for seamless database updates without rebuilding the `.ipa`.
+* **Tier 3 — Regional Overpass Auto-Learning:** Automatically queries nearby `highway=speed_camera` and `enforcement` nodes within `30 km` upon traveling `> 25 km` or every `7 days`.
+* **500m Proximity & `±35°` Heading Cone:** Triggers distinct three-tone chimes (`A4 → C5 → E5`), Vietnamese voice alerts, and a live countdown HUD pill (`km/h` + meters remaining). HUD pill supports long-press pin action and Settings toggle.
+
+### 4. Active Safety & Desk Testing Tools
+* **Forward Collision Warning (FCW) & Stop-and-Go:** Time-to-Collision (`TTC < 1.8s` over 3 consecutive frames) critical alerts plus stationary lead-vehicle departure detection (`≥ 1.8m` movement after `2.5s` stop).
+* **Lane Departure Warning System (LDWS):** Speed-gated (`≥ 50 km/h` configurable) drift detection with low-pitched double chime (`220 Hz`) and pulsing HUD rails.
+* **Dashcam Video Replay Mode:** Pick any recorded `.mp4`/`.mov` dashcam video from the iOS Photo Library via `PhotosPicker` in Settings; renders full-screen behind HUD overlays with one-tap **Stop Replay** HUD button; runs the full dual-model AI pipeline at 15 FPS with an interactive simulated speed slider (`0–120 km/h`).
+* **3-Tier Auto Day/Night Theme & HUD Mirror:** Switches automatically via live camera luminance EV, NOAA solar elevation twilight, and local clock, plus Windshield Mirror Mode and Eco Black HUD.
+
+---
+
 ## Architecture
 
 ```text
@@ -137,17 +171,18 @@ DriveAssistant/
     └── Sources/
         ├── DriveAssistantApp.swift     # SwiftUI app lifecycle and idle-timer control
         ├── DriveAssistantModel.swift   # Observable state, rule engine, EMA/TTC, alert decisions, theme, TSR/stop-and-go logic
-        ├── CameraManager.swift         # Capture session, Vision inference, tracking, thermal guard, brightness, TSR gate
-        ├── CameraPreview.swift         # AVCaptureVideoPreviewLayer-backed SwiftUI view
-        ├── ContentView.swift           # HUD (GPSSpeedPill 64×64 circular, SpeedLimitSignBadge 38×38, RuleWeatherPill consolidated), lane carpet, horizon, TwoHousesView (ZStack), screenshot, timestamp bottom-right, controls
-        ├── SettingsView.swift          # Runtime settings, mount calibration, diagnostics export/clear
-        ├── LocationManager.swift       # When-in-use GPS speed/accuracy, astronomical night, weather trigger
+        ├── CameraManager.swift         # Capture session, Vision inference, tracking, thermal guard, brightness, TSR gate, video replay (AVPlayer + 15 FPS CADisplayLink)
+        ├── CameraPreview.swift         # AVCaptureVideoPreviewLayer-backed SwiftUI view + AVPlayerLayer replay overlay
+        ├── ContentView.swift           # HUD (GPSSpeedPill 64×64 circular, SpeedLimitSignBadge 38×38, SpeedCameraHUDPill, RuleWeatherPill consolidated), lane carpet, horizon, TwoHousesView (ZStack), screenshot, timestamp bottom-right, controls
+        ├── SettingsView.swift          # Runtime settings, mount calibration, diagnostics export/clear, PhotosPicker video replay
+        ├── LocationManager.swift       # When-in-use GPS speed/accuracy, astronomical night, weather trigger, OSM road metadata trigger
         ├── WeatherService.swift        # Rate-limited Open-Meteo dry/wet lookup
-        ├── AlertManager.swift          # Cooldowns, system sounds, Vietnamese speech, synthesized chimes (AVAudioEngine)
+        ├── AlertManager.swift          # Cooldowns, system sounds, Vietnamese speech, synthesized chimes (AVAudioEngine), speed camera 3-tone alert
         ├── DiagnosticsLogStore.swift   # Persistent daily JSONL logging + in-memory ring buffer (5000), eventPublisher, export/clear (FileHandle leak fixed)
         ├── LaneDetector.swift          # UFLDv2 CoreML row-anchor inference (ANE) + Vision contours fallback, stride-based tensor parsing, EMA+grace, single-line synthesis, LDWS
         ├── MotionManager.swift         # CMMotionManager gravity-vector attitude, mount profile, horizon calibration, mount-shift (2 s @ 3.5°)
         ├── RoadMetadataService.swift   # Overpass API (OSM) road-type lookup for TT38: oneway, dual_carriageway, lanes, maxspeed, landuse, admin_level=8
+        ├── SpeedCameraStore.swift      # 4-tier hybrid: Tier 0 user-pinned, Tier 1 bundled, Tier 2 GitHub OTA, Tier 3 Overpass auto-learning; 500m/±35° proximity, dedup 50m
         └── TrafficSignDetector.swift   # Shared observations from unified model, hybrid YOLO+OCR, confirmation state, advisory badge
 ```
 
@@ -193,8 +228,21 @@ CoreML models included in the repository and configured as target resources (bot
 - **Build flags:** `CODE_SIGNING_ALLOWED=NO`, `CODE_SIGNING_REQUIRED=NO`, `CODE_SIGN_IDENTITY=""`.
 - **Code Coverage Report:** Step summary shows per-file coverage for `DriveAssistant.app` target only (clean table via `xcrun xccov view --files-for-target DriveAssistant.app`).
 
+### Run Automated Test Suite Locally
+```bash
+SIM_UDID=\$(xcrun simctl list devices available iPhone | grep -m 1 -oE '[0-9A-F-]{36}')
+xcodebuild test \
+  -project DriveAssistant.xcodeproj \
+  -scheme DriveAssistant \
+  -destination "platform=iOS Simulator,id=\$SIM_UDID" \
+  -enableCodeCoverage YES \
+  CODE_SIGNING_ALLOWED=NO
+```
+
+---
+
 ### Testing & Code Coverage
-- **87 unit tests** across 6 suites: `BusinessLogicCoverageTests`, `ConcurrencyTests`, `LaneAndMotionTests`, `TT38AndTSRPrecedenceTests`, `TrafficSignDetectorProcessObservationsTests`, `VisionFixtureTests`.
+- **116 unit tests** across 6 suites: `BusinessLogicCoverageTests`, `ConcurrencyTests`, `LaneAndMotionTests`, `SpeedCameraTests`, `TT38AndTSRPrecedenceTests`, `TrafficSignDetectorProcessObservationsTests`, `VisionFixtureTests`.
 - **Coverage: 61.13%** (4354/7122 lines) for `DriveAssistant.app` target.
 - **Key coverage tests (`BusinessLogicCoverageTests`):**
   - `TC01`: Manual speed sign tap clear → reverts to TT38 statutory
@@ -206,6 +254,8 @@ CoreML models included in the repository and configured as target resources (bot
   - `TC07`: SettingsView renders all conditional sections (VI/EN, mount profile, TSR/LDWS toggles)
   - `TC08`: LocationManager indoor stationary, outdoor moving, inaccurate fix isolation
   - `TC09`: DiagnosticsLogStore record/export/clear with FileHandle leak fix + daily-log isolation
+  - `TC10`: Speed Camera HUD pill & Settings toggle (pin action, persistence)
+- **Speed Camera Tests (`SpeedCameraTests`):** 17 tests covering distance threshold, heading cone (`±35°`), zero-distance bearing fix (`≤ 25 m` uses vehicle course vs camera heading), cooldown, multiple cameras, two-way nil-heading, hybrid payload parsing (versioned OTA + flat array + Overpass), and user-pinned camera persistence & proximity detection.
 - **Actor concurrency:** `ConcurrencyTests.testDiagnosticsLogStoreConcurrentWritesAndClear()` validates `DiagnosticsLogStore` actor isolation with `await store.record()` / `await store.clear()` in parallel `Task.detached` calls.
 - **Test isolation:** `LaneAndMotionTests.setUp()` resets `MotionManager` `@AppStorage` profile to prevent cross-test pollution.
 
