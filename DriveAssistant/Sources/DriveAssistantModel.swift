@@ -383,6 +383,8 @@ final class DriveAssistantModel: ObservableObject {
             .sink { [weak self] location in
                 self?.speedCameraStore.update(with: location)
                 self?.checkSpeedCameraAlert(location: location)
+                // Trigger Tier 3 Overpass auto-learning on valid GPS updates
+                Task { await self?.speedCameraStore.learnFromOverpassIfNeeded(around: location) }
             }
             .store(in: &cancellables)
         camera.$leadVehicleDistance

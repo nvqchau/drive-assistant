@@ -48,6 +48,7 @@ final class SpeedCameraStore: ObservableObject {
     private let otaDirectory: URL
     private let otaCamerasFile: URL
     private let overpassCamerasFile: URL
+    private let userPinnedCamerasFile: URL
     private let otaVersionKey = "speedCameraOTAVersion"
     private let lastOTASyncKey = "lastSpeedCameraOTASync"
     private let lastOverpassSyncKey = "lastOverpassSync"
@@ -70,22 +71,28 @@ final class SpeedCameraStore: ObservableObject {
         otaDirectory = documentsURL.appendingPathComponent("SpeedCameras", isDirectory: true)
         otaCamerasFile = otaDirectory.appendingPathComponent("ota_cameras.json")
         overpassCamerasFile = otaDirectory.appendingPathComponent("overpass_cameras.json")
+        userPinnedCamerasFile = otaDirectory.appendingPathComponent("user_pinned_cameras.json")
 
         try? FileManager.default.createDirectory(at: otaDirectory, withIntermediateDirectories: true)
 
         // Load all camera sources
         loadAllCameras()
 
-        // Trigger OTA sync if not running in tests
-        #if !XCTest
-        Task { await syncFromGitHubOTAIfNeeded() }
-        #endif
+        // Trigger OTA sync if not running in tests (runtime check for unit tests)
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
+            Task { await syncFromGitHubOTAIfNeeded() }
+        }
     }
 
-    // MARK: - Camera Loading (3-Tier)
+    // MARK: - Camera Loading (4-Tier: User-Pinned > Bundled > OTA > Overpass)
 
     private func loadAllCameras() {
         var allCameras: [SpeedCamera] = []
+
+        // Tier 0: User-pinned cameras (highest priority, never overwritten)
+        let userPinned = loadUserPinnedCameras()
+        allCameras.append(contentsOf: userPinned)
+        print("SpeedCameraStore: Tier 0 (user-pinned) loaded \(userPinned.count) cameras")
 
         // Tier 1: Bundled JSON (always present)
         let bundled = Self.loadBundledCameras()
@@ -102,7 +109,7 @@ final class SpeedCameraStore: ObservableObject {
         allCameras.append(contentsOf: overpass)
         print("SpeedCameraStore: Tier 3 (Overpass) loaded \(overpass.count) cameras")
 
-        // Deduplicate by coordinate (50m radius), preferring: bundled > OTA > Overpass
+        // Deduplicate by coordinate (50m radius), preferring: user-pinned > bundled > OTA > Overpass
         self.cameras = deduplicateCameras(allCameras)
         print("SpeedCameraStore: Total unique cameras after deduplication: \(self.cameras.count)")
     }
@@ -144,6 +151,63 @@ final class SpeedCameraStore: ObservableObject {
             print("SpeedCameraStore: Failed to decode Overpass cameras: \(error)")
             return []
         }
+    }
+
+    // MARK: - Tier 0: User-Pinned Cameras
+
+    private func loadUserPinnedCameras() -> [SpeedCamera] {
+        guard FileManager.default.fileExists(atPath: userPinnedCamerasFile.path) else { return [] }
+        do {
+            let data = try Data(contentsOf: userPinnedCamerasFile)
+            let cameras = try JSONDecoder().decode([SpeedCamera].self, from: data)
+            return cameras
+        } catch {
+            print("SpeedCameraStore: Failed to decode user-pinned cameras: \(error)")
+            return []
+        }
+    }
+
+    private func saveUserPinnedCameras(_ cameras: [SpeedCamera]) {
+        do {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            let data = try encoder.encode(cameras)
+            try data.write(to: userPinnedCamerasFile, options: .atomic)
+        } catch {
+            print("SpeedCameraStore: Failed to save user-pinned cameras: \(error)")
+        }
+    }
+
+    /// Add a new user-pinned camera at current GPS location (Tier 0 - highest priority)
+    func addUserPinnedCamera(at location: CLLocation, speedLimit: Int, name: String) {
+        let heading = location.course >= 0 ? location.course : nil
+        let id = "user_\(Int(location.coordinate.latitude * 1_000_000))_\(Int(location.coordinate.longitude * 1_000_000))"
+        let camera = SpeedCamera(
+            id: id,
+            lat: location.coordinate.latitude,
+            lon: location.coordinate.longitude,
+            heading: heading,
+            speedLimit: speedLimit,
+            name: name
+        )
+        var userPinned = loadUserPinnedCameras()
+        // Remove any existing camera at same coordinate (within 10m)
+        userPinned.removeAll { existing in
+            existing.coordinate.distance(to: camera.coordinate) <= 10.0
+        }
+        userPinned.append(camera)
+        saveUserPinnedCameras(userPinned)
+        reloadAllCameras()
+        print("SpeedCameraStore: Added user-pinned camera \(id) at \(location.coordinate)")
+    }
+
+    /// Remove a user-pinned camera by ID
+    func removeUserPinnedCamera(id: String) {
+        var userPinned = loadUserPinnedCameras()
+        userPinned.removeAll { $0.id == id }
+        saveUserPinnedCameras(userPinned)
+        reloadAllCameras()
+        print("SpeedCameraStore: Removed user-pinned camera \(id)")
     }
 
     // MARK: - Payload Parsing

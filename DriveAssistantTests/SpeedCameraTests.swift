@@ -413,4 +413,66 @@ final class SpeedCameraTests: XCTestCase {
         XCTAssertEqual(overpassCameras[1].speedLimit, 80)
         XCTAssertNil(overpassCameras[1].heading) // no direction tag
     }
+
+    // MARK: - User-Pinned Camera Tests
+
+    func testUserPinnedNewCamera_PersistsAndTriggersProximityAlert() {
+        // Pin a new camera at a specific location
+        let pinLocation = CLLocation(
+            coordinate: CLLocationCoordinate2D(latitude: 21.0285, longitude: 105.8542), // Hanoi center
+            altitude: 0,
+            horizontalAccuracy: 5,
+            verticalAccuracy: 5,
+            course: 90.0,
+            speed: 0,
+            timestamp: Date()
+        )
+        let speedLimit = 60
+        let name = "Test User Camera"
+
+        // Add user-pinned camera
+        store.addUserPinnedCamera(at: pinLocation, speedLimit: speedLimit, name: name)
+
+        // Verify camera was added
+        let allCameras = store.allCameras
+        let userCamera = allCameras.first { $0.id.hasPrefix("user_") }
+        XCTAssertNotNil(userCamera, "User-pinned camera should be in camera list")
+        XCTAssertEqual(userCamera?.speedLimit, speedLimit)
+        XCTAssertEqual(userCamera?.name, name)
+        XCTAssertEqual(userCamera?.heading, 90.0) // heading from location.course
+
+        // Simulate re-instantiation (persistence test)
+        let store2 = SpeedCameraStore()
+        let allCameras2 = store2.allCameras
+        let userCamera2 = allCameras2.first { $0.id.hasPrefix("user_") }
+        XCTAssertNotNil(userCamera2, "User-pinned camera should persist after re-instantiation")
+        XCTAssertEqual(userCamera2?.id, userCamera?.id)
+        XCTAssertEqual(userCamera2?.speedLimit, speedLimit)
+        XCTAssertEqual(userCamera2?.name, name)
+
+        // Approach the pinned camera within 500m - should trigger approachingCamera
+        let approachLocation = CLLocation(
+            coordinate: CLLocationCoordinate2D(latitude: 21.0285, longitude: 105.8520), // ~200m west
+            altitude: 0,
+            horizontalAccuracy: 5,
+            verticalAccuracy: 5,
+            course: 90.0, // heading east towards camera
+            speed: 27.78, // 100 km/h
+            timestamp: Date()
+        )
+        store2.update(with: approachLocation)
+
+        XCTAssertNotNil(store2.approachingCamera, "Should detect user-pinned camera when approaching")
+        XCTAssertEqual(store2.approachingCamera?.id, userCamera?.id)
+        XCTAssertNotNil(store2.distanceToCameraMeters)
+        XCTAssertLessThanOrEqual(store2.distanceToCameraMeters!, 500.0, "Distance should be <= 500m")
+
+        // Test removing user-pinned camera
+        if let camId = userCamera?.id {
+            store2.removeUserPinnedCamera(id: camId)
+            let store3 = SpeedCameraStore()
+            let userCamera3 = store3.allCameras.first { $0.id.hasPrefix("user_") }
+            XCTAssertNil(userCamera3, "User-pinned camera should be removed after deletion")
+        }
+    }
 }

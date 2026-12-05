@@ -139,6 +139,18 @@ struct SettingsView: View {
                             }
                         }
                     }
+
+                    // Pin camera at current GPS location
+                    Button {
+                        if let location = model.location.lastValidLocation {
+                            let speedLimit = model.detectedSpeedLimit ?? 60
+                            let name = model.usesVietnamese ? "Camera người dùng \(Int(location.coordinate.latitude * 10000))" : "User Camera \(Int(location.coordinate.latitude * 10000))"
+                            model.speedCameraStore.addUserPinnedCamera(at: location, speedLimit: speedLimit, name: name)
+                        }
+                    } label: {
+                        Label(model.usesVietnamese ? "Ghim chốt camera tại vị trí này" : "Pin Camera at Current Location", systemImage: "pin.fill")
+                    }
+                    .disabled(model.location.lastValidLocation == nil)
                 }
 
                 Section(model.usesVietnamese ? "Phát hiện làn đường" : "Lane Detection") {
