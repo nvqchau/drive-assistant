@@ -1,0 +1,1013 @@
+{
+  "version": 20261205,
+  "cameras": [
+    {
+      "id": "vn_hue_ql1_phubai",
+      "lat": 16.39885,
+      "lon": 107.69412,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "QL1A Phú Bài - Thị xã Hương Thủy (Huế)"
+    },
+    {
+      "id": "vn_hue_tran_hung_dao",
+      "lat": 16.46892,
+      "lon": 107.58541,
+      "heading": null,
+      "speedLimit": 50,
+      "name": "Trần Hưng Đạo - Cầu Trường Tiền (Huế)"
+    },
+    {
+      "id": "vn_hue_le_loi",
+      "lat": 16.46371,
+      "lon": 107.58923,
+      "heading": null,
+      "speedLimit": 50,
+      "name": "Lê Lợi - Trung tâm Thuận Hóa (Huế)"
+    },
+    {
+      "id": "vn_hue_tranh_hue",
+      "lat": 16.4412,
+      "lon": 107.5518,
+      "heading": null,
+      "speedLimit": 80,
+      "name": "Đường tránh Huế - QL1A"
+    },
+    {
+      "id": "vn_hue_ham_haivan",
+      "lat": 16.2165,
+      "lon": 108.1289,
+      "heading": 150.0,
+      "speedLimit": 60,
+      "name": "Cửa Bắc Hầm Hải Vân - Lăng Cô (Huế)"
+    },
+    {
+      "id": "vn_hcm_ql1_km12",
+      "lat": 10.762622,
+      "lon": 106.660172,
+      "heading": 90.0,
+      "speedLimit": 80,
+      "name": "QL1 Km12 - Phường Linh Xuân"
+    },
+    {
+      "id": "vn_hcm_ql22_km8",
+      "lat": 10.776944,
+      "lon": 106.642778,
+      "heading": 45.0,
+      "speedLimit": 60,
+      "name": "QL22 Km8 - Khu vực Gò Vấp"
+    },
+    {
+      "id": "osm_vn_309819589",
+      "lat": 21.046129,
+      "lon": 105.782064,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #1"
+    },
+    {
+      "id": "osm_vn_4316610094",
+      "lat": 10.459514,
+      "lon": 105.609112,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Thiết Bị Công Nghệ & Camera Quan Sát Nguyễn Toàn"
+    },
+    {
+      "id": "osm_vn_4656029108",
+      "lat": 10.772003,
+      "lon": 106.653657,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Cửa Hàng Camera - Phượt"
+    },
+    {
+      "id": "osm_vn_4750011721",
+      "lat": 20.885407,
+      "lon": 105.932406,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Lê Triệu Camera Máy Tính"
+    },
+    {
+      "id": "osm_vn_4839845348",
+      "lat": 17.375494,
+      "lon": 106.721862,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #5"
+    },
+    {
+      "id": "osm_vn_4910377745",
+      "lat": 21.050395,
+      "lon": 105.781816,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #6"
+    },
+    {
+      "id": "osm_vn_4910377746",
+      "lat": 21.050215,
+      "lon": 105.781335,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #7"
+    },
+    {
+      "id": "osm_vn_4994992927",
+      "lat": 21.108811,
+      "lon": 106.397535,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Máy tính, camera dahua Thái Dương"
+    },
+    {
+      "id": "osm_vn_5099506821",
+      "lat": 11.942371,
+      "lon": 108.434121,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Vũ Lệ Camera"
+    },
+    {
+      "id": "osm_vn_5134725713",
+      "lat": 10.773604,
+      "lon": 106.702475,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera Vînh Hùng"
+    },
+    {
+      "id": "osm_vn_5177691559",
+      "lat": 10.0308,
+      "lon": 105.768,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giám sát"
+    },
+    {
+      "id": "osm_vn_5211679224",
+      "lat": 10.02258,
+      "lon": 105.76295,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "CAMERA VANTECH"
+    },
+    {
+      "id": "osm_vn_5311979884",
+      "lat": 10.77141,
+      "lon": 106.697071,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Cửa Hàng HT Camera"
+    },
+    {
+      "id": "osm_vn_6477305289",
+      "lat": 21.029528,
+      "lon": 105.826978,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Cửa Hàng Camera Canon Service"
+    },
+    {
+      "id": "osm_vn_6520986676",
+      "lat": 16.065864,
+      "lon": 108.197043,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera Store"
+    },
+    {
+      "id": "osm_vn_6966904168",
+      "lat": 21.167638,
+      "lon": 106.055278,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #16"
+    },
+    {
+      "id": "osm_vn_7500135757",
+      "lat": 10.776379,
+      "lon": 106.701365,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #17"
+    },
+    {
+      "id": "osm_vn_8549650284",
+      "lat": 20.990931,
+      "lon": 106.051287,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #18"
+    },
+    {
+      "id": "osm_vn_9025994984",
+      "lat": 16.477214,
+      "lon": 107.60221,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Trung tâm Giám sát, điều hành đô thị thông minh"
+    },
+    {
+      "id": "osm_vn_9062076813",
+      "lat": 17.471679,
+      "lon": 106.624389,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #20"
+    },
+    {
+      "id": "osm_vn_9800472805",
+      "lat": 17.465072,
+      "lon": 106.623041,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #21"
+    },
+    {
+      "id": "osm_vn_9800472806",
+      "lat": 17.463244,
+      "lon": 106.623217,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #22"
+    },
+    {
+      "id": "osm_vn_9800472807",
+      "lat": 17.466336,
+      "lon": 106.625456,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #23"
+    },
+    {
+      "id": "osm_vn_9800472812",
+      "lat": 17.450114,
+      "lon": 106.609635,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #24"
+    },
+    {
+      "id": "osm_vn_9800472813",
+      "lat": 17.425673,
+      "lon": 106.592627,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #25"
+    },
+    {
+      "id": "osm_vn_9800472814",
+      "lat": 17.441289,
+      "lon": 106.574588,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #26"
+    },
+    {
+      "id": "osm_vn_9800472816",
+      "lat": 17.445248,
+      "lon": 106.581874,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #27"
+    },
+    {
+      "id": "osm_vn_10203134255",
+      "lat": 17.372964,
+      "lon": 106.724008,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #28"
+    },
+    {
+      "id": "osm_vn_10219271551",
+      "lat": 21.078459,
+      "lon": 105.77498,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "camera-man"
+    },
+    {
+      "id": "osm_vn_11303707037",
+      "lat": 10.026966,
+      "lon": 105.765569,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #30"
+    },
+    {
+      "id": "osm_vn_11308708357",
+      "lat": 10.966735,
+      "lon": 106.853719,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #31"
+    },
+    {
+      "id": "osm_vn_11308772417",
+      "lat": 10.968463,
+      "lon": 106.856911,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #32"
+    },
+    {
+      "id": "osm_vn_11378989804",
+      "lat": 10.95609,
+      "lon": 106.812939,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #33"
+    },
+    {
+      "id": "osm_vn_11378989805",
+      "lat": 10.956218,
+      "lon": 106.812704,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #34"
+    },
+    {
+      "id": "osm_vn_11575264089",
+      "lat": 13.089912,
+      "lon": 109.302867,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Đăng Châu Computer - Camera"
+    },
+    {
+      "id": "osm_vn_11837762894",
+      "lat": 11.866259,
+      "lon": 109.084957,
+      "heading": null,
+      "speedLimit": 90,
+      "name": "Camera giao thông #36"
+    },
+    {
+      "id": "osm_vn_11837762895",
+      "lat": 11.857534,
+      "lon": 109.087105,
+      "heading": null,
+      "speedLimit": 90,
+      "name": "Camera giao thông #37"
+    },
+    {
+      "id": "osm_vn_11837762896",
+      "lat": 11.839775,
+      "lon": 109.086062,
+      "heading": null,
+      "speedLimit": 90,
+      "name": "Camera giao thông #38"
+    },
+    {
+      "id": "osm_vn_11837762897",
+      "lat": 11.823177,
+      "lon": 109.078968,
+      "heading": null,
+      "speedLimit": 90,
+      "name": "Camera giao thông #39"
+    },
+    {
+      "id": "osm_vn_11837762898",
+      "lat": 11.805445,
+      "lon": 109.072222,
+      "heading": null,
+      "speedLimit": 90,
+      "name": "Camera giao thông #40"
+    },
+    {
+      "id": "osm_vn_11837762899",
+      "lat": 11.788707,
+      "lon": 109.069152,
+      "heading": null,
+      "speedLimit": 90,
+      "name": "Camera giao thông #41"
+    },
+    {
+      "id": "osm_vn_11837762900",
+      "lat": 11.788681,
+      "lon": 109.069275,
+      "heading": null,
+      "speedLimit": 90,
+      "name": "Camera giao thông #42"
+    },
+    {
+      "id": "osm_vn_11837762901",
+      "lat": 11.805415,
+      "lon": 109.072387,
+      "heading": null,
+      "speedLimit": 90,
+      "name": "Camera giao thông #43"
+    },
+    {
+      "id": "osm_vn_11837762902",
+      "lat": 11.823099,
+      "lon": 109.079111,
+      "heading": null,
+      "speedLimit": 90,
+      "name": "Camera giao thông #44"
+    },
+    {
+      "id": "osm_vn_11837762903",
+      "lat": 11.839727,
+      "lon": 109.086214,
+      "heading": null,
+      "speedLimit": 90,
+      "name": "Camera giao thông #45"
+    },
+    {
+      "id": "osm_vn_11837762904",
+      "lat": 11.857554,
+      "lon": 109.087243,
+      "heading": null,
+      "speedLimit": 90,
+      "name": "Camera giao thông #46"
+    },
+    {
+      "id": "osm_vn_11837762905",
+      "lat": 11.866267,
+      "lon": 109.08511,
+      "heading": null,
+      "speedLimit": 90,
+      "name": "Camera giao thông #47"
+    },
+    {
+      "id": "osm_vn_11837762906",
+      "lat": 11.771456,
+      "lon": 109.06424,
+      "heading": null,
+      "speedLimit": 90,
+      "name": "Camera giao thông #48"
+    },
+    {
+      "id": "osm_vn_11837762907",
+      "lat": 11.771389,
+      "lon": 109.064358,
+      "heading": null,
+      "speedLimit": 90,
+      "name": "Camera giao thông #49"
+    },
+    {
+      "id": "osm_vn_11837762908",
+      "lat": 11.763527,
+      "lon": 109.059965,
+      "heading": null,
+      "speedLimit": 90,
+      "name": "Camera giao thông #50"
+    },
+    {
+      "id": "osm_vn_11837762909",
+      "lat": 11.763463,
+      "lon": 109.060103,
+      "heading": null,
+      "speedLimit": 90,
+      "name": "Camera giao thông #51"
+    },
+    {
+      "id": "osm_vn_11837762910",
+      "lat": 11.758825,
+      "lon": 109.057265,
+      "heading": null,
+      "speedLimit": 90,
+      "name": "Camera giao thông #52"
+    },
+    {
+      "id": "osm_vn_11837762911",
+      "lat": 11.758753,
+      "lon": 109.057406,
+      "heading": null,
+      "speedLimit": 90,
+      "name": "Camera giao thông #53"
+    },
+    {
+      "id": "osm_vn_11837762912",
+      "lat": 11.732225,
+      "lon": 109.041858,
+      "heading": null,
+      "speedLimit": 90,
+      "name": "Camera giao thông #54"
+    },
+    {
+      "id": "osm_vn_11837762914",
+      "lat": 11.732157,
+      "lon": 109.041979,
+      "heading": null,
+      "speedLimit": 90,
+      "name": "Camera giao thông #56"
+    },
+    {
+      "id": "osm_vn_11837762915",
+      "lat": 11.732144,
+      "lon": 109.04197,
+      "heading": null,
+      "speedLimit": 90,
+      "name": "Camera giao thông #57"
+    },
+    {
+      "id": "osm_vn_11837762916",
+      "lat": 11.716679,
+      "lon": 109.032619,
+      "heading": null,
+      "speedLimit": 90,
+      "name": "Camera giao thông #58"
+    },
+    {
+      "id": "osm_vn_11837762917",
+      "lat": 11.716612,
+      "lon": 109.032747,
+      "heading": null,
+      "speedLimit": 90,
+      "name": "Camera giao thông #59"
+    },
+    {
+      "id": "osm_vn_11837762918",
+      "lat": 11.704481,
+      "lon": 109.019706,
+      "heading": null,
+      "speedLimit": 90,
+      "name": "Camera giao thông #60"
+    },
+    {
+      "id": "osm_vn_11837762919",
+      "lat": 11.704362,
+      "lon": 109.019763,
+      "heading": null,
+      "speedLimit": 90,
+      "name": "Camera giao thông #61"
+    },
+    {
+      "id": "osm_vn_11837762920",
+      "lat": 11.701541,
+      "lon": 109.005376,
+      "heading": null,
+      "speedLimit": 90,
+      "name": "Camera giao thông #62"
+    },
+    {
+      "id": "osm_vn_11837762921",
+      "lat": 11.701422,
+      "lon": 109.005388,
+      "heading": null,
+      "speedLimit": 90,
+      "name": "Camera giao thông #63"
+    },
+    {
+      "id": "osm_vn_12074754614",
+      "lat": 10.669191,
+      "lon": 106.528995,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #64"
+    },
+    {
+      "id": "osm_vn_12074776811",
+      "lat": 10.671662,
+      "lon": 106.534295,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #65"
+    },
+    {
+      "id": "osm_vn_12074861415",
+      "lat": 10.979075,
+      "lon": 106.845268,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #66"
+    },
+    {
+      "id": "osm_vn_12216026888",
+      "lat": 10.377723,
+      "lon": 107.060961,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #67"
+    },
+    {
+      "id": "osm_vn_12216026889",
+      "lat": 10.364188,
+      "lon": 107.067558,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #68"
+    },
+    {
+      "id": "osm_vn_12496314232",
+      "lat": 10.826102,
+      "lon": 106.702235,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #69"
+    },
+    {
+      "id": "osm_vn_12556735233",
+      "lat": 21.174651,
+      "lon": 106.065594,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #71"
+    },
+    {
+      "id": "osm_vn_12556735234",
+      "lat": 21.174242,
+      "lon": 106.064977,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #72"
+    },
+    {
+      "id": "osm_vn_12567216003",
+      "lat": 15.870965,
+      "lon": 108.330936,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #73"
+    },
+    {
+      "id": "osm_vn_12567271102",
+      "lat": 15.871033,
+      "lon": 108.331025,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #74"
+    },
+    {
+      "id": "osm_vn_12599827200",
+      "lat": 10.763367,
+      "lon": 106.691017,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "HTCamera"
+    },
+    {
+      "id": "osm_vn_12718205094",
+      "lat": 10.42387,
+      "lon": 106.103036,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #76"
+    },
+    {
+      "id": "osm_vn_13136594993",
+      "lat": 20.99037,
+      "lon": 106.045795,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #77"
+    },
+    {
+      "id": "osm_vn_13136594994",
+      "lat": 20.988938,
+      "lon": 106.047458,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #78"
+    },
+    {
+      "id": "osm_vn_13136664405",
+      "lat": 20.99285,
+      "lon": 106.066877,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #79"
+    },
+    {
+      "id": "osm_vn_13140235719",
+      "lat": 20.990731,
+      "lon": 106.084066,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #80"
+    },
+    {
+      "id": "osm_vn_13144918762",
+      "lat": 20.984962,
+      "lon": 106.098381,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #81"
+    },
+    {
+      "id": "osm_vn_13172848615",
+      "lat": 21.15327,
+      "lon": 106.152017,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #82"
+    },
+    {
+      "id": "osm_vn_13172848616",
+      "lat": 21.153383,
+      "lon": 106.151198,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #83"
+    },
+    {
+      "id": "osm_vn_13183395604",
+      "lat": 20.996495,
+      "lon": 106.057274,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #84"
+    },
+    {
+      "id": "osm_vn_13239218256",
+      "lat": 21.176575,
+      "lon": 106.074203,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #85"
+    },
+    {
+      "id": "osm_vn_13239218257",
+      "lat": 21.177028,
+      "lon": 106.074472,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #86"
+    },
+    {
+      "id": "osm_vn_13239218258",
+      "lat": 21.157491,
+      "lon": 106.126228,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #87"
+    },
+    {
+      "id": "osm_vn_13239218259",
+      "lat": 21.157412,
+      "lon": 106.126739,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #88"
+    },
+    {
+      "id": "osm_vn_13275951997",
+      "lat": 20.985662,
+      "lon": 106.044954,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #89"
+    },
+    {
+      "id": "osm_vn_13354673787",
+      "lat": 12.659793,
+      "lon": 108.03045,
+      "heading": 235.0,
+      "speedLimit": 50,
+      "name": "Camera giao thông #90"
+    },
+    {
+      "id": "osm_vn_13354687534",
+      "lat": 12.711969,
+      "lon": 108.069694,
+      "heading": 45.0,
+      "speedLimit": 50,
+      "name": "Camera giao thông #91"
+    },
+    {
+      "id": "osm_vn_13368931608",
+      "lat": 20.963669,
+      "lon": 105.984905,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #92"
+    },
+    {
+      "id": "osm_vn_13414895453",
+      "lat": 16.068219,
+      "lon": 108.237283,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "CINEFY | Photo & Video Studio - Camera Rental - Video Production in Da Nang"
+    },
+    {
+      "id": "osm_vn_13432692146",
+      "lat": 21.189915,
+      "lon": 106.074863,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #94"
+    },
+    {
+      "id": "osm_vn_13432692147",
+      "lat": 21.189668,
+      "lon": 106.075226,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #95"
+    },
+    {
+      "id": "osm_vn_13432692148",
+      "lat": 21.189971,
+      "lon": 106.075315,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #96"
+    },
+    {
+      "id": "osm_vn_13432692149",
+      "lat": 21.189659,
+      "lon": 106.074763,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #97"
+    },
+    {
+      "id": "osm_vn_13536679712",
+      "lat": 20.915504,
+      "lon": 105.950792,
+      "heading": 330.0,
+      "speedLimit": 60,
+      "name": "Camera giao thông #98"
+    },
+    {
+      "id": "osm_vn_13536679714",
+      "lat": 20.916043,
+      "lon": 105.950831,
+      "heading": 5.0,
+      "speedLimit": 60,
+      "name": "Camera giao thông #99"
+    },
+    {
+      "id": "osm_vn_13536709045",
+      "lat": 20.943416,
+      "lon": 106.000787,
+      "heading": 270.0,
+      "speedLimit": 60,
+      "name": "Camera giao thông #100"
+    },
+    {
+      "id": "osm_vn_13597253330",
+      "lat": 21.152052,
+      "lon": 106.230783,
+      "heading": 15.0,
+      "speedLimit": 60,
+      "name": "Camera giao thông #102"
+    },
+    {
+      "id": "osm_vn_13622013243",
+      "lat": 20.944515,
+      "lon": 105.991439,
+      "heading": 350.0,
+      "speedLimit": 60,
+      "name": "Camera giao thông #105"
+    },
+    {
+      "id": "osm_vn_13629439237",
+      "lat": 21.17686,
+      "lon": 106.074127,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #108"
+    },
+    {
+      "id": "osm_vn_13629439240",
+      "lat": 21.176696,
+      "lon": 106.074526,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #109"
+    },
+    {
+      "id": "osm_vn_13906054841",
+      "lat": 21.174647,
+      "lon": 106.08049,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #110"
+    },
+    {
+      "id": "osm_vn_13906054842",
+      "lat": 21.174761,
+      "lon": 106.079977,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #111"
+    },
+    {
+      "id": "osm_vn_13990162775",
+      "lat": 16.070306,
+      "lon": 108.213879,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #112"
+    },
+    {
+      "id": "osm_vn_13994525135",
+      "lat": 11.805709,
+      "lon": 109.07245,
+      "heading": null,
+      "speedLimit": 90,
+      "name": "Camera giao thông #113"
+    },
+    {
+      "id": "osm_vn_13994525136",
+      "lat": 11.80497,
+      "lon": 109.072284,
+      "heading": null,
+      "speedLimit": 90,
+      "name": "Camera giao thông #114"
+    },
+    {
+      "id": "osm_vn_13995843722",
+      "lat": 21.066467,
+      "lon": 105.906316,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #115"
+    },
+    {
+      "id": "osm_vn_14064450116",
+      "lat": 10.80621,
+      "lon": 106.629111,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "School"
+    },
+    {
+      "id": "osm_vn_14064450117",
+      "lat": 10.807194,
+      "lon": 106.662461,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "An Ninh"
+    },
+    {
+      "id": "osm_vn_14161776773",
+      "lat": 10.76976,
+      "lon": 106.631931,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Cửa Hàng Máy Tính - Camera Thiện Phúc"
+    },
+    {
+      "id": "osm_vn_14230993478",
+      "lat": 20.992303,
+      "lon": 105.841018,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #119"
+    },
+    {
+      "id": "osm_vn_14230993479",
+      "lat": 20.980552,
+      "lon": 105.841157,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #120"
+    },
+    {
+      "id": "osm_vn_14230993480",
+      "lat": 20.970011,
+      "lon": 105.841232,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #121"
+    },
+    {
+      "id": "osm_vn_14230993481",
+      "lat": 20.996052,
+      "lon": 105.862091,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #122"
+    },
+    {
+      "id": "osm_vn_14324844803",
+      "lat": 11.040622,
+      "lon": 106.72259,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #123"
+    },
+    {
+      "id": "osm_vn_14351298434",
+      "lat": 21.174034,
+      "lon": 106.06556,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #124"
+    },
+    {
+      "id": "osm_vn_14351298461",
+      "lat": 21.174788,
+      "lon": 106.06501,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông #125"
+    },
+    {
+      "id": "osm_vn_14392049880",
+      "lat": 10.805794,
+      "lon": 106.629168,
+      "heading": null,
+      "speedLimit": 60,
+      "name": "Camera giao thông"
+    }
+  ]
+}
