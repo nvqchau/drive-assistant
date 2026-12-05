@@ -179,10 +179,11 @@ final class SpeedCameraTests: XCTestCase {
     // MARK: - Multiple Cameras Tests
 
     func testMultipleCamerasInRange_ClosestSelected() {
-        // Two cameras on QL1: Km12 and Km18
-        // Vehicle positioned between them, closer to Km12
+        // Two cameras on QL1: Km12 (10.762622, 106.660172, heading=90°) and Km18
+        // Vehicle 250m west of Km12 at (10.762622, 106.657900) heading 90° (eastbound)
+        // Distance ≈ 248m ≤ 500m, bearingToCamera ≈ 90° matches vehicle course
         let vehicleLocation = CLLocation(
-            coordinate: CLLocationCoordinate2D(latitude: 10.770000, longitude: 106.665000),
+            coordinate: CLLocationCoordinate2D(latitude: 10.762622, longitude: 106.657900),
             altitude: 0,
             horizontalAccuracy: 5,
             verticalAccuracy: 5,
@@ -195,6 +196,39 @@ final class SpeedCameraTests: XCTestCase {
 
         XCTAssertNotNil(store.approachingCamera)
         XCTAssertEqual(store.approachingCamera?.id, "vn_hcm_ql1_km12", "Should select closest camera")
+    }
+
+    func testTwoWayCameraWithNilHeading_TriggersFromBothDirections() {
+        // Camera vn_hue_ql1_phubai: lat=16.39885, lon=107.69412, heading=nil, speedLimit=60
+        // Approach from west heading east (90°)
+        let locationEastbound = CLLocation(
+            coordinate: CLLocationCoordinate2D(latitude: 16.398850, longitude: 107.692000), // ~200m west
+            altitude: 0,
+            horizontalAccuracy: 5,
+            verticalAccuracy: 5,
+            course: 90.0,
+            speed: 27.78,
+            timestamp: Date()
+        )
+        store.update(with: locationEastbound)
+        XCTAssertNotNil(store.approachingCamera, "Two-way camera should trigger when approached eastbound")
+        XCTAssertEqual(store.approachingCamera?.id, "vn_hue_ql1_phubai")
+        XCTAssertLessThanOrEqual(store.distanceToCameraMeters!, 500.0)
+
+        // Approach from east heading west (270°)
+        let locationWestbound = CLLocation(
+            coordinate: CLLocationCoordinate2D(latitude: 16.398850, longitude: 107.696500), // ~200m east
+            altitude: 0,
+            horizontalAccuracy: 5,
+            verticalAccuracy: 5,
+            course: 270.0,
+            speed: 27.78,
+            timestamp: Date()
+        )
+        store.update(with: locationWestbound)
+        XCTAssertNotNil(store.approachingCamera, "Two-way camera should trigger when approached westbound")
+        XCTAssertEqual(store.approachingCamera?.id, "vn_hue_ql1_phubai")
+        XCTAssertLessThanOrEqual(store.distanceToCameraMeters!, 500.0)
     }
 
     // MARK: - Bearing Calculation Tests

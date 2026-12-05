@@ -1,5 +1,45 @@
 [
   {
+    "id": "vn_hue_ql1_phubai",
+    "lat": 16.39885,
+    "lon": 107.69412,
+    "heading": null,
+    "speedLimit": 60,
+    "name": "QL1A Phú Bài - Thị xã Hương Thủy (Huế)"
+  },
+  {
+    "id": "vn_hue_tran_hung_dao",
+    "lat": 16.46892,
+    "lon": 107.58541,
+    "heading": null,
+    "speedLimit": 50,
+    "name": "Trần Hưng Đạo - Cầu Trường Tiền (Huế)"
+  },
+  {
+    "id": "vn_hue_le_loi",
+    "lat": 16.46371,
+    "lon": 107.58923,
+    "heading": null,
+    "speedLimit": 50,
+    "name": "Lê Lợi - Trung tâm Thuận Hóa (Huế)"
+  },
+  {
+    "id": "vn_hue_tranh_hue",
+    "lat": 16.4412,
+    "lon": 107.5518,
+    "heading": null,
+    "speedLimit": 80,
+    "name": "Đường tránh Huế - QL1A"
+  },
+  {
+    "id": "vn_hue_ham_haivan",
+    "lat": 16.2165,
+    "lon": 108.1289,
+    "heading": 150.0,
+    "speedLimit": 60,
+    "name": "Cửa Bắc Hầm Hải Vân - Lăng Cô (Huế)"
+  },
+  {
     "id": "vn_hcm_ql1_km12",
     "lat": 10.762622,
     "lon": 106.660172,
@@ -50,7 +90,7 @@
   {
     "id": "vn_hn_ql5_km15",
     "lat": 21.166667,
-    "lon": 105.750000,
+    "lon": 105.75,
     "heading": 45.0,
     "speedLimit": 80,
     "name": "QL5 Km15 - Phú Xuyên"
@@ -65,7 +105,7 @@
   },
   {
     "id": "vn_dn_ql1_km805",
-    "lat": 16.050000,
+    "lat": 16.05,
     "lon": 108.233333,
     "heading": 90.0,
     "speedLimit": 80,
@@ -81,32 +121,24 @@
   },
   {
     "id": "vn_hcm_dt747_km1",
-    "lat": 10.720000,
-    "lon": 106.700000,
+    "lat": 10.72,
+    "lon": 106.7,
     "heading": 270.0,
     "speedLimit": 60,
     "name": "ĐT747 Km1 - Bình Chánh"
   },
   {
-    "id": "vn_hcm_blx_km0",
-    "lat": 10.762622,
-    "lon": 106.660172,
-    "heading": 180.0,
-    "speedLimit": 80,
-    "name": "Biên Hòa - Long Khánh Km0"
-  },
-  {
     "id": "vn_hcm_blx_km25",
     "lat": 10.983333,
-    "lon": 106.850000,
+    "lon": 106.85,
     "heading": 180.0,
     "speedLimit": 80,
     "name": "Biên Hòa - Long Khánh Km25"
   },
   {
     "id": "vn_hn_ct_km5",
-    "lat": 21.000000,
-    "lon": 105.750000,
+    "lat": 21.0,
+    "lon": 105.75,
     "heading": 0.0,
     "speedLimit": 100,
     "name": "Cao tốc Hà Nội - Hải Phòng Km5"
@@ -121,8 +153,8 @@
   },
   {
     "id": "vn_hcm_ct_km10",
-    "lat": 10.900000,
-    "lon": 106.650000,
+    "lat": 10.9,
+    "lon": 106.65,
     "heading": 180.0,
     "speedLimit": 100,
     "name": "Cao tốc TP.HCM - Long Thành Km10"
@@ -130,7 +162,7 @@
   {
     "id": "vn_hcm_ct_km30",
     "lat": 10.716667,
-    "lon": 106.800000,
+    "lon": 106.8,
     "heading": 180.0,
     "speedLimit": 100,
     "name": "Cao tốc TP.HCM - Long Thành Km30"
@@ -138,7 +170,7 @@
   {
     "id": "vn_vungtau_ql51_km40",
     "lat": 10.383333,
-    "lon": 107.100000,
+    "lon": 107.1,
     "heading": 270.0,
     "speedLimit": 80,
     "name": "QL51 Km40 - Vũng Tàu"
@@ -154,9 +186,353 @@
   {
     "id": "vn_cantho_ql1_km1765",
     "lat": 10.016667,
-    "lon": 105.800000,
+    "lon": 105.8,
     "heading": 90.0,
     "speedLimit": 80,
     "name": "QL1 Km1765 - Cần Thơ"
+  },
+  {
+    "id": "osm_vn_11378989804",
+    "lat": 10.95609,
+    "lon": 106.812939,
+    "heading": null,
+    "speedLimit": 60,
+    "name": "Camera giám sát #1"
+  },
+  {
+    "id": "osm_vn_11378989805",
+    "lat": 10.956218,
+    "lon": 106.812704,
+    "heading": null,
+    "speedLimit": 60,
+    "name": "Camera giám sát #2"
+  },
+  {
+    "id": "osm_vn_11837762894",
+    "lat": 11.866259,
+    "lon": 109.084957,
+    "heading": null,
+    "speedLimit": 90,
+    "name": "Camera giám sát #3"
+  },
+  {
+    "id": "osm_vn_11837762895",
+    "lat": 11.857534,
+    "lon": 109.087105,
+    "heading": null,
+    "speedLimit": 90,
+    "name": "Camera giám sát #4"
+  },
+  {
+    "id": "osm_vn_11837762896",
+    "lat": 11.839775,
+    "lon": 109.086062,
+    "heading": null,
+    "speedLimit": 90,
+    "name": "Camera giám sát #5"
+  },
+  {
+    "id": "osm_vn_11837762897",
+    "lat": 11.823177,
+    "lon": 109.078968,
+    "heading": null,
+    "speedLimit": 90,
+    "name": "Camera giám sát #6"
+  },
+  {
+    "id": "osm_vn_11837762898",
+    "lat": 11.805445,
+    "lon": 109.072222,
+    "heading": null,
+    "speedLimit": 90,
+    "name": "Camera giám sát #7"
+  },
+  {
+    "id": "osm_vn_11837762899",
+    "lat": 11.788707,
+    "lon": 109.069152,
+    "heading": null,
+    "speedLimit": 90,
+    "name": "Camera giám sát #8"
+  },
+  {
+    "id": "osm_vn_11837762900",
+    "lat": 11.788681,
+    "lon": 109.069275,
+    "heading": null,
+    "speedLimit": 90,
+    "name": "Camera giám sát #9"
+  },
+  {
+    "id": "osm_vn_11837762901",
+    "lat": 11.805415,
+    "lon": 109.072387,
+    "heading": null,
+    "speedLimit": 90,
+    "name": "Camera giám sát #10"
+  },
+  {
+    "id": "osm_vn_11837762902",
+    "lat": 11.823099,
+    "lon": 109.079111,
+    "heading": null,
+    "speedLimit": 90,
+    "name": "Camera giám sát #11"
+  },
+  {
+    "id": "osm_vn_11837762903",
+    "lat": 11.839727,
+    "lon": 109.086214,
+    "heading": null,
+    "speedLimit": 90,
+    "name": "Camera giám sát #12"
+  },
+  {
+    "id": "osm_vn_11837762904",
+    "lat": 11.857554,
+    "lon": 109.087243,
+    "heading": null,
+    "speedLimit": 90,
+    "name": "Camera giám sát #13"
+  },
+  {
+    "id": "osm_vn_11837762905",
+    "lat": 11.866267,
+    "lon": 109.08511,
+    "heading": null,
+    "speedLimit": 90,
+    "name": "Camera giám sát #14"
+  },
+  {
+    "id": "osm_vn_11837762906",
+    "lat": 11.771456,
+    "lon": 109.06424,
+    "heading": null,
+    "speedLimit": 90,
+    "name": "Camera giám sát #15"
+  },
+  {
+    "id": "osm_vn_11837762907",
+    "lat": 11.771389,
+    "lon": 109.064358,
+    "heading": null,
+    "speedLimit": 90,
+    "name": "Camera giám sát #16"
+  },
+  {
+    "id": "osm_vn_11837762908",
+    "lat": 11.763527,
+    "lon": 109.059965,
+    "heading": null,
+    "speedLimit": 90,
+    "name": "Camera giám sát #17"
+  },
+  {
+    "id": "osm_vn_11837762909",
+    "lat": 11.763463,
+    "lon": 109.060103,
+    "heading": null,
+    "speedLimit": 90,
+    "name": "Camera giám sát #18"
+  },
+  {
+    "id": "osm_vn_11837762910",
+    "lat": 11.758825,
+    "lon": 109.057265,
+    "heading": null,
+    "speedLimit": 90,
+    "name": "Camera giám sát #19"
+  },
+  {
+    "id": "osm_vn_11837762911",
+    "lat": 11.758753,
+    "lon": 109.057406,
+    "heading": null,
+    "speedLimit": 90,
+    "name": "Camera giám sát #20"
+  },
+  {
+    "id": "osm_vn_11837762912",
+    "lat": 11.732225,
+    "lon": 109.041858,
+    "heading": null,
+    "speedLimit": 90,
+    "name": "Camera giám sát #21"
+  },
+  {
+    "id": "osm_vn_11837762914",
+    "lat": 11.732157,
+    "lon": 109.041979,
+    "heading": null,
+    "speedLimit": 90,
+    "name": "Camera giám sát #23"
+  },
+  {
+    "id": "osm_vn_11837762915",
+    "lat": 11.732144,
+    "lon": 109.04197,
+    "heading": null,
+    "speedLimit": 90,
+    "name": "Camera giám sát #24"
+  },
+  {
+    "id": "osm_vn_11837762916",
+    "lat": 11.716679,
+    "lon": 109.032619,
+    "heading": null,
+    "speedLimit": 90,
+    "name": "Camera giám sát #25"
+  },
+  {
+    "id": "osm_vn_11837762917",
+    "lat": 11.716612,
+    "lon": 109.032747,
+    "heading": null,
+    "speedLimit": 90,
+    "name": "Camera giám sát #26"
+  },
+  {
+    "id": "osm_vn_11837762918",
+    "lat": 11.704481,
+    "lon": 109.019706,
+    "heading": null,
+    "speedLimit": 90,
+    "name": "Camera giám sát #27"
+  },
+  {
+    "id": "osm_vn_11837762919",
+    "lat": 11.704362,
+    "lon": 109.019763,
+    "heading": null,
+    "speedLimit": 90,
+    "name": "Camera giám sát #28"
+  },
+  {
+    "id": "osm_vn_11837762920",
+    "lat": 11.701541,
+    "lon": 109.005376,
+    "heading": null,
+    "speedLimit": 90,
+    "name": "Camera giám sát #29"
+  },
+  {
+    "id": "osm_vn_11837762921",
+    "lat": 11.701422,
+    "lon": 109.005388,
+    "heading": null,
+    "speedLimit": 90,
+    "name": "Camera giám sát #30"
+  },
+  {
+    "id": "osm_vn_13136664405",
+    "lat": 20.99285,
+    "lon": 106.066877,
+    "heading": null,
+    "speedLimit": 60,
+    "name": "Camera giám sát #31"
+  },
+  {
+    "id": "osm_vn_13140235719",
+    "lat": 20.990731,
+    "lon": 106.084066,
+    "heading": null,
+    "speedLimit": 60,
+    "name": "Camera giám sát #32"
+  },
+  {
+    "id": "osm_vn_13275951997",
+    "lat": 20.985662,
+    "lon": 106.044954,
+    "heading": null,
+    "speedLimit": 60,
+    "name": "Camera giám sát #33"
+  },
+  {
+    "id": "osm_vn_13354673787",
+    "lat": 12.659793,
+    "lon": 108.03045,
+    "heading": 235.0,
+    "speedLimit": 50,
+    "name": "Camera giám sát #34"
+  },
+  {
+    "id": "osm_vn_13354687534",
+    "lat": 12.711969,
+    "lon": 108.069694,
+    "heading": 45.0,
+    "speedLimit": 50,
+    "name": "Camera giám sát #35"
+  },
+  {
+    "id": "osm_vn_13536679712",
+    "lat": 20.915504,
+    "lon": 105.950792,
+    "heading": 330.0,
+    "speedLimit": 60,
+    "name": "Camera giám sát #36"
+  },
+  {
+    "id": "osm_vn_13536679714",
+    "lat": 20.916043,
+    "lon": 105.950831,
+    "heading": 5.0,
+    "speedLimit": 60,
+    "name": "Camera giám sát #37"
+  },
+  {
+    "id": "osm_vn_13536709045",
+    "lat": 20.943416,
+    "lon": 106.000787,
+    "heading": 270.0,
+    "speedLimit": 60,
+    "name": "Camera giám sát #38"
+  },
+  {
+    "id": "osm_vn_13597253330",
+    "lat": 21.152052,
+    "lon": 106.230783,
+    "heading": 15.0,
+    "speedLimit": 60,
+    "name": "Camera giám sát #40"
+  },
+  {
+    "id": "osm_vn_13622013243",
+    "lat": 20.944515,
+    "lon": 105.991439,
+    "heading": 350.0,
+    "speedLimit": 60,
+    "name": "Camera giám sát #43"
+  },
+  {
+    "id": "osm_vn_13994525135",
+    "lat": 11.805709,
+    "lon": 109.07245,
+    "heading": null,
+    "speedLimit": 90,
+    "name": "Camera giám sát #46"
+  },
+  {
+    "id": "osm_vn_13994525136",
+    "lat": 11.80497,
+    "lon": 109.072284,
+    "heading": null,
+    "speedLimit": 90,
+    "name": "Camera giám sát #47"
+  },
+  {
+    "id": "osm_vn_13995843722",
+    "lat": 21.066467,
+    "lon": 105.906316,
+    "heading": null,
+    "speedLimit": 60,
+    "name": "Camera giám sát #48"
+  },
+  {
+    "id": "osm_vn_14324844803",
+    "lat": 11.040622,
+    "lon": 106.72259,
+    "heading": null,
+    "speedLimit": 60,
+    "name": "Camera giám sát #49"
   }
 ]

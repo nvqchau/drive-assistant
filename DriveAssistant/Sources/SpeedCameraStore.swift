@@ -67,15 +67,29 @@ final class SpeedCameraStore: ObservableObject {
             // Only consider cameras within proximity threshold
             guard distance <= proximityThresholdMeters else { continue }
 
-            // Check if camera is ahead (bearing from vehicle to camera matches vehicle course within tolerance)
-            let bearingToCamera = vehicleCoordinate.bearing(to: cameraCoordinate)
-            let headingDelta = abs(normalizeAngle(bearingToCamera - vehicleCourse))
-
-            guard headingDelta <= headingToleranceDegrees else { continue }
+            // Check if camera is ahead: for distance > 25m use bearing-to-camera vs vehicle course;
+            // for distance <= 25m (zero-distance singularity), compare vehicle course directly against camera's enforcement heading.
+            var isAhead = false
+            if distance > 25.0 {
+                let bearingToCamera = vehicleCoordinate.bearing(to: cameraCoordinate)
+                let headingDelta = abs(normalizeAngle(bearingToCamera - vehicleCourse))
+                isAhead = headingDelta <= headingToleranceDegrees
+            } else if let cameraHeading = camera.heading {
+                // At/near camera: match vehicle heading to camera's enforcement direction
+                let headingDelta = abs(normalizeAngle(vehicleCourse - cameraHeading))
+                isAhead = headingDelta <= headingToleranceDegrees
+            } else {
+                // Two-way camera (nil heading): allow approach from either direction along road axis
+                isAhead = true
+            }
+            guard isAhead else { continue }
 
             // Camera must also have a compatible heading (if camera has a heading set)
             if let cameraHeading = camera.heading {
-                let cameraHeadingDelta = abs(normalizeAngle(bearingToCamera - cameraHeading))
+                let refAngle = distance > 25.0
+                    ? vehicleCoordinate.bearing(to: cameraCoordinate)
+                    : vehicleCourse
+                let cameraHeadingDelta = abs(normalizeAngle(refAngle - cameraHeading))
                 guard cameraHeadingDelta <= headingToleranceDegrees else { continue }
             }
 
