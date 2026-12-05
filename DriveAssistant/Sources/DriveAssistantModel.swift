@@ -473,25 +473,7 @@ final class DriveAssistantModel: ObservableObject {
             }
             .store(in: &cancellables)
 
-        // Detect lead vehicle target switch (IoU < 0.15) — clear distance history to prevent fake closing speed
-        camera.$leadVehicleBox
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] box in
-                guard let self, let box = box else { return }
-                if let lastBox = self.previousLeadBoxForSwitch {
-                    let iou = self.intersectionOverUnion(lastBox, box)
-                    if iou < 0.15 {
-                        // Target switched (e.g., far car -> passing motorcycle) — reset history
-                        self.distanceHistory.removeAll(keepingCapacity: true)
-                        self.closingSpeedMPS = 0
-                        self.timeToCollision = nil
-                        Task { await self.diagnostics.record(type: "target_switched_iou", details: "iou=\(String(format: "%.2f", iou)) cleared_history") }
-                    }
-                }
-                self.previousLeadBoxForSwitch = box
-            }
-            .store(in: &cancellables)
-
+        
         // Lane departure alerts
         laneDetector.$departureAlertActive
             .receive(on: DispatchQueue.main)

@@ -312,10 +312,12 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
             self.session.stopRunning()
             self.logger.info("Capture session stopped")
         }
-        // Reset camera brightness state
+        // Reset camera brightness state, lead vehicle, and ByteTracker
         DispatchQueue.main.async {
             self.hasValidCameraBrightness = false
             self.isLowLightScene = false
+            self.leadVehicleTrackID = nil
+            self.byteTracker.reset()
         }
     }
 
