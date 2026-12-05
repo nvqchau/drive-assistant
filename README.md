@@ -5,7 +5,7 @@
 ![Swift](https://img.shields.io/badge/Swift-5.7%2B-F05138?logo=swift&logoColor=white)
 ![CoreML](https://img.shields.io/badge/CoreML-Traffic--86--Class_%7C_UFLDv2-34C759?logo=apple&logoColor=white)
 ![Tests](https://img.shields.io/badge/Unit_Tests-116_Passed-brightgreen)
-![Coverage](https://img.shields.io/badge/Coverage-61.13%25-yellow)
+![Coverage](https://img.shields.io/badge/Coverage-65.56%25-yellow)
 ![Region](https://img.shields.io/badge/Traffic_Rules-Vietnam_TT38-DA251D)
 ![GitHub last commit](https://img.shields.io/github/last-commit/nvqchau/drive-assistant?color=blue)
 

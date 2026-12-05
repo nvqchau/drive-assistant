@@ -170,7 +170,7 @@ final class DriveAssistantModel: ObservableObject {
     private var cancellables = Set<AnyCancellable>()
     private var smoothedDistance: Double?
     private let distanceEMAAlpha = 0.3
-    private var distanceHistory: [(timestamp: TimeInterval, distance: Double)] = []
+    var distanceHistory: [(timestamp: TimeInterval, distance: Double)] = []
     private let closingSpeedWindow: TimeInterval = 0.5
     private var criticalFrameCount = 0
     private var lastSpeedKMPH: Double = 0
@@ -183,6 +183,9 @@ final class DriveAssistantModel: ObservableObject {
     var previousLeadBoxForSwitch: CGRect?  // separate tracker for target-switch detection
     var lastTrackedConfidence: Float = 0
     var horizonCalibrationFrames = 0
+
+    // ByteTracker lead vehicle track ID for target switch detection
+    private var lastLeadTrackIDForSwitch: Int? = nil
 
     // Stop-and-Go (Lead Vehicle Departure) state machine
     @Published var isLeadVehicleMovingAlertActive: Bool = false
@@ -407,6 +410,27 @@ final class DriveAssistantModel: ObservableObject {
                 }
                 self.updateAlertState()
             }.store(in: &cancellables)
+
+        // Subscribe to leadVehicleTrackID changes - reset distance history on track switch
+        camera.$leadVehicleTrackID
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] newTrackID in
+                guard let self else { return }
+                // Only react when trackID changes to a different non-nil ID
+                // (ignore nil -> nil, and same ID)
+                if let newTrackID, newTrackID != self.lastLeadTrackIDForSwitch {
+                    if let oldTrackID = self.lastLeadTrackIDForSwitch {
+                        // Track switched - clear distance history to prevent fake TTC spikes
+                        self.distanceHistory.removeAll(keepingCapacity: true)
+                        self.closingSpeedMPS = 0
+                        self.timeToCollision = nil
+                        Task { await self.diagnostics.record(type: "target_switched_track_id", details: "oldTrackID=\(oldTrackID) newTrackID=\(newTrackID)") }
+                    }
+                    self.lastLeadTrackIDForSwitch = newTrackID
+                }
+            }
+            .store(in: &cancellables)
         $calibrationFactor.dropFirst().sink { [weak self] factor in
             self?.camera.setCalibrationFactor(factor)
             self?.updateAlertState()
@@ -718,7 +742,7 @@ final class DriveAssistantModel: ObservableObject {
         }
     }
 
-    private func updateDistanceHistory(distance: Double) {
+    func updateDistanceHistory(distance: Double) {
         let now = CACurrentMediaTime()
         distanceHistory.append((now, distance))
         let cutoff = now - closingSpeedWindow

@@ -411,7 +411,7 @@ struct ContentView: View {
                 LaneCarpet(cameraFrameSize: model.camera.cameraFrameSize, laneDetector: model.laneDetector, vehicleRect: screenBox, horizonY: model.motion.effectiveHorizonY, laneCenterOffsetX: model.laneCenterOffsetX, isLDWSEnabled: model.enableLaneDetection)
 
                 if let screenBox {
-                    VehicleTargetOverlay(screenRect: screenBox, distance: model.distance, color: activeStateColor)
+                    VehicleTargetOverlay(screenRect: screenBox, distance: model.distance, color: activeStateColor, leadTrackID: model.camera.leadVehicleTrackID)
                 }
 
                 // Out-of-ROI vehicles: subtle gray boxes (no alerts)
@@ -1292,6 +1292,7 @@ private struct VehicleTargetOverlay: View {
     let screenRect: CGRect
     let distance: Double?
     let color: Color
+    let leadTrackID: Int?
     @State private var pulse = false
 
     var body: some View {
@@ -1302,15 +1303,25 @@ private struct VehicleTargetOverlay: View {
                 .stroke(color, style: StrokeStyle(lineWidth: 3, lineCap: .square, lineJoin: .round))
                 .shadow(color: color.opacity(0.8), radius: 5)
                 .overlay(alignment: .topLeading) {
-                    if let distance {
-                        Text(String(format: "%.0fm", distance))
-                            .font(.system(size: 13, weight: .bold, design: .rounded))
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5)
-                            .background(Color.black.opacity(0.62), in: Capsule())
-                            .position(x: tagX, y: tagY)
+                    VStack(alignment: .leading, spacing: 2) {
+                        if let distance {
+                            Text(String(format: "%.0fm", distance))
+                                .font(.system(size: 13, weight: .bold, design: .rounded))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 5)
+                                .background(Color.black.opacity(0.62), in: Capsule())
+                        }
+                        if let trackID = leadTrackID {
+                            Text("#\(trackID)")
+                                .font(.system(size: 11, weight: .bold, design: .rounded))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 3)
+                                .background(Color.black.opacity(0.62), in: Capsule())
+                        }
                     }
+                    .position(x: tagX, y: tagY)
                 }
                 .opacity(pulse ? 0.45 : 1)
                 .animation(.easeInOut(duration: 0.55).repeatForever(autoreverses: true), value: pulse)

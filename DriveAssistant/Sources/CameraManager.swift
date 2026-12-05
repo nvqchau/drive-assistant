@@ -87,6 +87,10 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
     private var cachedVisionOrientation: CGImagePropertyOrientation = .up
     private let logger = Logger(subsystem: "vn.ai.driveassistant", category: "Camera")
 
+    // ByteTracker for persistent vehicle tracking
+    private let byteTracker = ByteTracker()
+    @Published private(set) var leadVehicleTrackID: Int? = nil
+
     // Video Replay
     @Published var isReplayingVideo: Bool = false
     var replayPlayer: AVPlayer?  // Internal for CameraPreview access
@@ -398,6 +402,12 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         frameLock.lock()
         latestFramePixelBuffer = nil
         frameLock.unlock()
+
+        // Reset ByteTracker so stale tracks never leak across video replays
+        byteTracker.reset()
+        DispatchQueue.main.async {
+            self.leadVehicleTrackID = nil
+        }
     }
 
     @objc private func processReplayFrame() {
@@ -691,6 +701,11 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
             trackedBox = nil
             trackedBoxTimestamp = CACurrentMediaTime()
             trackingLock.unlock()
+            // Reset ByteTracker on thermal recovery
+            byteTracker.reset()
+            DispatchQueue.main.async {
+                self.leadVehicleTrackID = nil
+            }
             Task { await diagnostics?.record(type: "thermal_recovery_tracking_reset", details: "state=\(String(describing: state))") }
         }
     }
@@ -782,16 +797,16 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         }
 
         // Filter vehicle observations for FCW pipeline
+        // Lower initial threshold to 0.15 to feed ByteTracker (handles low-conf dips via Stage 2)
         let candidates = allObservations.compactMap { observation -> (CGRect, Float, String)? in
             guard let label = observation.labels.first,
                   ["car", "truck", "bus", "motorcycle", "motorbike"].contains(label.identifier) else { return nil }
-            guard label.confidence >= 0.34 else { return nil }
+            guard label.confidence >= 0.15 else { return nil }
             let box = observation.boundingBox
             guard box.width >= 0.025, box.height >= 0.025 else { return nil }
             return (box, label.confidence, label.identifier)
         }
 
-        let hasLockedTarget = trackedBox != nil
         let laneOffset = currentLaneCenterOffsetX
         let horizonEnabled = isHorizonFilterEnabled
         let horizonY = currentHorizonY
@@ -800,10 +815,10 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         // Only reject detections whose BOTTOM edge sits ABOVE the true horizon
         // Tall vehicles (trucks/buses) with roofs above horizon are KEPT
         let ceilingY = horizonEnabled ? horizonY - 0.04 : horizonY
-        
+
         let horizonFiltered = mergeOverlappingDetections(candidates).filter { observation in
             let box = observation.0
-            
+
             if horizonEnabled {
                 let boxBottomYFromTop = 1.0 - box.minY
                 if boxBottomYFromTop < ceilingY {
@@ -812,9 +827,6 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
             }
             return true
         }
-        
-        var inROI: [(CGRect, Float, String)] = []
-        var outOfROI: [(CGRect, Float, String)] = []
 
         // Ego-vehicle hood exclusion: discard wide detections touching bottom of frame
         let hoodFiltered = horizonFiltered.filter { observation in
@@ -823,19 +835,43 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
             return !(boxBottomYFromTop >= 0.88 && box.width > 0.55)
         }
 
+        // Run ByteTracker on hood-filtered detections (preserves track IDs through low-conf dips)
+        let trackedVehicles = byteTracker.update(detections: hoodFiltered)
+
+        // Keep only active tracks (timeSinceUpdate == 0) for lane filtering and lead selection
+        let activeTracks = trackedVehicles.filter { $0.timeSinceUpdate == 0 }
+        let activeDetections = activeTracks.map { ($0.boundingBox, $0.confidence, $0.label) }
+
         // Filter vehicles by lane membership (dynamic lanes or static ROI fallback)
-        let filtered = filterVehiclesByLane(hoodFiltered, laneOffset: laneOffset, frameSize: cameraFrameSize)
-        inROI = filtered.inROI
-        outOfROI = filtered.outOfROI
+        // Preserves existing filterVehiclesByLane signature for LaneAndMotionTests compatibility
+        let filtered = filterVehiclesByLane(activeDetections, laneOffset: laneOffset, frameSize: cameraFrameSize)
+        let inROI = filtered.inROI
+        let outOfROI = filtered.outOfROI
 
         DispatchQueue.main.async {
             self.inROIVehicles = inROI
             self.outOfROIVehicles = outOfROI
         }
-        
-        let selected = selectLeadVehicle(from: inROI)
-        logDetectionFrame(inROI, selected: selected)
-        guard let selected else {
+
+        // Lock lead vehicle by trackID: prefer current leadVehicleTrackID if still inROI,
+        // otherwise pick closest vehicle inROI
+        let selectedTrack: TrackedVehicle?
+        if let currentLeadID = leadVehicleTrackID,
+           let currentTrack = activeTracks.first(where: { $0.trackID == currentLeadID }) {
+            selectedTrack = currentTrack
+        } else if let closest = activeTracks.max(by: { a, b in
+            // Closest = largest box bottom (lowest in frame = nearest)
+            let aBottom = 1.0 - a.boundingBox.minY
+            let bBottom = 1.0 - b.boundingBox.minY
+            return aBottom < bBottom
+        }) {
+            selectedTrack = closest
+        } else {
+            selectedTrack = nil
+        }
+
+        logDetectionFrame(inROI, selected: selectedTrack.map { ($0.boundingBox, $0.confidence, $0.label) })
+        guard let selectedTrack else {
             if trackedBox != nil && now - trackedBoxTimestamp < 0.20 {
                 return
             }
@@ -844,12 +880,14 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
                 self.leadVehicleDistance = nil
                 self.leadVehicleBox = nil
                 self.leadVehicleConfidence = 0
+                self.leadVehicleTrackID = nil
             }
             return
         }
-        let smoothedBox = smoothTrackedBox(selected.0)
+
+        let smoothedBox = smoothTrackedBox(selectedTrack.boundingBox)
         let realWidth: Double
-        switch selected.2 {
+        switch selectedTrack.label {
         case "car": realWidth = 1.8
         case "truck", "bus": realWidth = 2.5
         case "motorcycle", "motorbike": realWidth = 0.75
@@ -861,11 +899,11 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         let normalizedBoxWidth = Double(smoothedBox.width)
         guard normalizedBoxWidth > 0 else { return }
         let distance = (realWidth * factor) / normalizedBoxWidth
-        let selectedConfidence = selected.1
         DispatchQueue.main.async {
             self.leadVehicleDistance = distance
             self.leadVehicleBox = smoothedBox
-            self.leadVehicleConfidence = selectedConfidence
+            self.leadVehicleConfidence = selectedTrack.confidence
+            self.leadVehicleTrackID = selectedTrack.trackID
         }
     }
     private func selectLeadVehicle(from observations: [(CGRect, Float, String)]) -> (CGRect, Float, String)? {

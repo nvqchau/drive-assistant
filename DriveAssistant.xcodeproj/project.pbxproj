@@ -38,6 +38,8 @@
 		F1A2B3C4D5E6F7A8B9C0D1E9 /* vn_adas_unified_ios16.mlpackage in Resources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000004A /* vn_adas_unified_ios16.mlpackage */; };
 		F1A2B3C4D5E6F7A8B9C0D1EA /* TestFixtures in Resources */ = {isa = PBXBuildFile; fileRef = F1A2B3C4D5E6F7A8B9C0D1E8 /* TestFixtures */; };
 		F1A2B3C4D5E6F7A8B9C0D1F0 /* FCWAndStopAndGoTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A2B3C4D5E6F7A8B9C0D1F1 /* FCWAndStopAndGoTests.swift */; };
+		NEW1234567890123456789012 /* ByteTracker.swift in Sources */ = {isa = PBXBuildFile; fileRef = NEW1234567890123456789013 /* ByteTracker.swift */; };
+		NEW1234567890123456789014 /* ByteTrackerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = NEW1234567890123456789015 /* ByteTrackerTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -82,6 +84,8 @@
 		F1A2B3C4D5E6F7A8B9C0D1E6 /* highway_sign_40_dp135.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; name = highway_sign_40_dp135.jpg; path = DriveAssistantTests/TestFixtures/highway_sign_40_dp135.jpg; sourceTree = SOURCE_ROOT; };
 		F1A2B3C4D5E6F7A8B9C0D1E7 /* VisionFixtureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveAssistantTests/VisionFixtureTests.swift; sourceTree = SOURCE_ROOT; };
 		F1A2B3C4D5E6F7A8B9C0D1F1 /* FCWAndStopAndGoTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveAssistantTests/FCWAndStopAndGoTests.swift; sourceTree = SOURCE_ROOT; };
+		NEW1234567890123456789013 /* ByteTracker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveAssistant/Sources/ByteTracker.swift; sourceTree = SOURCE_ROOT; };
+		NEW1234567890123456789015 /* ByteTrackerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveAssistantTests/ByteTrackerTests.swift; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -130,6 +134,7 @@
 				000000000000000000000039 /* LaneDetector.swift */,
 				B4A2F1C9E8D3A7B6C5D4E3F1 /* RoadMetadataService.swift */,
 				4261DC906FEE40CFB19E1F328D9114A1 /* SpeedCameraStore.swift */,
+				NEW1234567890123456789013 /* ByteTracker.swift */,
 			);
 			path = Sources;
 			sourceTree = SOURCE_ROOT;
@@ -163,6 +168,7 @@
 			children = (
 				ECF3FE2FE2C533E3DC6FBF77 /* BusinessLogicCoverageTests.swift */,
 				6FB61FF6DCB9424897D9B54F0F1422C2 /* SpeedCameraTests.swift */,
+				NEW1234567890123456789015 /* ByteTrackerTests.swift */,
 			);
 			name = DriveAssistantTests;
 			sourceTree = "<group>";
@@ -287,6 +293,7 @@
 				5F5E8E7F6FDA2B0BB2974CF7 /* TrafficSignDetector.swift in Sources */,
 				B4A2F1C9E8D3A7B6C5D4E3F2 /* RoadMetadataService.swift in Sources */,
 				4261DC906FEE40CFB19E1F328D9114A0 /* SpeedCameraStore.swift in Sources */,
+				NEW1234567890123456789012 /* ByteTracker.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -301,6 +308,7 @@
 				00000000000000000000005C /* LaneAndMotionTests.swift in Sources */,
 				357059DEE8352D5C368240BC /* BusinessLogicCoverageTests.swift in Sources */,
 				6FB61FF6DCB9424897D9B54F0F1422C1 /* SpeedCameraTests.swift in Sources */,
+				NEW1234567890123456789014 /* ByteTrackerTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
