@@ -5,7 +5,7 @@
 ![Swift](https://img.shields.io/badge/Swift-5.7%2B-F05138?logo=swift&logoColor=white)
 ![CoreML](https://img.shields.io/badge/CoreML-Traffic--86--Class_%7C_UFLDv2-34C759?logo=apple&logoColor=white)
 ![Tests](https://img.shields.io/badge/Unit_Tests-116_Passed-brightgreen)
-![Coverage](https://img.shields.io/badge/Coverage-65.56%25-yellow)
+![Coverage](https://img.shields.io/badge/Coverage-67.39%25-yellow)
 ![Region](https://img.shields.io/badge/Traffic_Rules-Vietnam_TT38-DA251D)
 ![GitHub last commit](https://img.shields.io/github/last-commit/nvqchau/drive-assistant?color=blue)
 
@@ -243,7 +243,7 @@ xcodebuild test \
 
 ### Testing & Code Coverage
 - **116 unit tests** across 6 suites: `BusinessLogicCoverageTests`, `ConcurrencyTests`, `LaneAndMotionTests`, `SpeedCameraTests`, `TT38AndTSRPrecedenceTests`, `TrafficSignDetectorProcessObservationsTests`, `VisionFixtureTests`.
-- **Coverage: 61.13%** (4354/7122 lines) for `DriveAssistant.app` target.
+- **Coverage: 67.39%** (7563/11223 lines) for `DriveAssistant.app` target.
 - **Key coverage tests (`BusinessLogicCoverageTests`):**
   - `TC01`: Manual speed sign tap clear → reverts to TT38 statutory
   - `TC02`: 3-tier auto display theme fallback (camera → astronomical → clock)

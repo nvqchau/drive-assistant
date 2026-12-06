@@ -231,9 +231,8 @@ struct SettingsView: View {
                 defer { Task { await MainActor.run { isProcessingVideo = false; selectedVideoItem = nil } } }
 
                 do {
-                    if let movieData = try await newItem.loadTransferable(type: Data.self) {
-                        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("replay_\(UUID().uuidString).mp4")
-                        try movieData.write(to: tempURL)
+                    if let transferable = try await newItem.loadTransferable(type: DashcamMovieTransferable.self) {
+                        let tempURL = transferable.url
 
                         await MainActor.run {
                             model.isSettingsPresented = false
@@ -275,4 +274,21 @@ private struct ActivityView: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ viewController: UIActivityViewController, context: Context) {}
+}
+
+/// Lightweight Transferable that uses FileRepresentation for zero-RAM video loading
+/// Copies directly from source file to temp directory without buffering in memory
+private struct DashcamMovieTransferable: Transferable {
+    let url: URL
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(contentType: .movie) { (self: DashcamMovieTransferable) async throws -> SentTransferredFile in
+            SentTransferredFile(self.url)
+        } importing: { (received: ReceivedTransferredFile) async throws -> DashcamMovieTransferable in
+            let ext = received.file.pathExtension.isEmpty ? "mp4" : received.file.pathExtension
+            let destURL = FileManager.default.temporaryDirectory.appendingPathComponent("replay_\(UUID().uuidString).\(ext)")
+            try FileManager.default.copyItem(at: received.file, to: destURL)
+            return DashcamMovieTransferable(url: destURL)
+        }
+    }
 }
