@@ -1572,8 +1572,10 @@ extension LaneAndMotionTests {
         }
     }
 
-    /// Test high-frequency jitter suppression: Kalman filter should smooth frame-to-frame noise.
-    func testKalmanFilter_JitterSuppression() {
+    /// Test high-frequency jitter suppression: Kalman filter should reduce frame-to-frame variance.
+    /// Uses constant-amplitude alternating frame-to-frame jitter (±0.03 alternating every frame)
+    /// across 12 frames to measure true temporal jitter attenuation.
+    func testKalmanFilter_JitterSuppression() throws {
         let detector = LaneDetector()
 
         // Create a smooth underlying quadratic curve (valid left lane: negative chord slope)
@@ -1581,89 +1583,99 @@ extension LaneAndMotionTests {
         let trueA = -0.3, trueB = 0.2, trueC = 0.5
         let cleanPoints = detector.sampleQuadraticPoints(a: trueA, b: trueB, c: trueC, startY: 0.42, endY: 0.95)
 
-        // Add deterministic high-frequency noise (±0.03 horizontal jitter) - fixed pattern for reproducibility
-        let noisePattern: [Double] = [0.025, -0.028, 0.022, -0.025, 0.020, -0.023, 0.018, -0.021, 0.015, -0.019,
-                                      0.012, -0.016, 0.010, -0.013, 0.008, -0.011, 0.005, -0.007, 0.003, -0.004]
-        var noisyPoints: [CGPoint] = []
-        for (idx, pt) in cleanPoints.enumerated() {
-            let noise = noisePattern[idx]
-            noisyPoints.append(CGPoint(x: max(0.02, min(0.98, pt.x + noise)), y: pt.y))
-        }
+        // Constant-amplitude alternating jitter: ±0.03 flipping sign every frame
+        // This simulates frame-to-frame horizontal jitter that doesn't decay
+        let numFrames = 12
+        let jitterAmplitude = 0.03
+        var rawBottomXs: [Double] = []
+        var kalmanBottomXs: [Double] = []
 
-        // Fit quadratic on noisy points (raw measurement for frame 0)
-        let (a0, b0, c0) = detector.fitQuadratic(points: noisyPoints, isLeft: true)!
-        let rawSampled = detector.sampleQuadraticPoints(a: a0, b: b0, c: c0, startY: 0.42, endY: 0.95)
-
-        // Simulate 10 frames with DIFFERENT noise each frame (realistic frame-to-frame jitter)
         let kf = LaneDetector.LanePolynomialKalmanFilter(graceFrames: 15)
-        var kalmanSmoothed: [CGPoint] = []
 
-        // Pre-generate 10 different noise patterns for 10 frames
-        let frameNoisePatterns: [[Double]] = [
-            [0.025, -0.028, 0.022, -0.025, 0.020, -0.023, 0.018, -0.021, 0.015, -0.019, 0.012, -0.016, 0.010, -0.013, 0.008, -0.011, 0.005, -0.007, 0.003, -0.004],
-            [0.022, -0.025, 0.019, -0.022, 0.017, -0.020, 0.015, -0.018, 0.012, -0.016, 0.009, -0.013, 0.007, -0.010, 0.005, -0.008, 0.002, -0.005, 0.001, -0.002],
-            [0.020, -0.023, 0.017, -0.020, 0.015, -0.018, 0.013, -0.015, 0.010, -0.013, 0.007, -0.010, 0.005, -0.007, 0.003, -0.005, 0.001, -0.003, 0.000, -0.001],
-            [0.018, -0.021, 0.015, -0.018, 0.013, -0.015, 0.011, -0.013, 0.008, -0.011, 0.005, -0.008, 0.003, -0.005, 0.001, -0.003, 0.000, -0.001, 0.000, 0.000],
-            [0.015, -0.018, 0.013, -0.015, 0.011, -0.013, 0.009, -0.011, 0.006, -0.008, 0.004, -0.005, 0.002, -0.003, 0.001, -0.001, 0.000, 0.000, 0.000, 0.000],
-            [0.013, -0.015, 0.011, -0.013, 0.009, -0.011, 0.007, -0.009, 0.005, -0.006, 0.003, -0.004, 0.001, -0.002, 0.000, -0.001, 0.000, 0.000, 0.000, 0.000],
-            [0.011, -0.013, 0.009, -0.011, 0.007, -0.009, 0.005, -0.007, 0.003, -0.005, 0.002, -0.003, 0.001, -0.001, 0.000, 0.000, 0.000, 0.000, 0.000, 0.000],
-            [0.009, -0.011, 0.007, -0.009, 0.005, -0.007, 0.004, -0.005, 0.002, -0.003, 0.001, -0.002, 0.000, -0.001, 0.000, 0.000, 0.000, 0.000, 0.000, 0.000],
-            [0.007, -0.009, 0.005, -0.007, 0.004, -0.005, 0.003, -0.004, 0.001, -0.002, 0.001, -0.001, 0.000, 0.000, 0.000, 0.000, 0.000, 0.000, 0.000, 0.000],
-            [0.005, -0.007, 0.004, -0.005, 0.003, -0.004, 0.002, -0.003, 0.001, -0.001, 0.000, -0.001, 0.000, 0.000, 0.000, 0.000, 0.000, 0.000, 0.000, 0.000]
-        ]
+        for frame in 0..<numFrames {
+            // Alternating noise pattern: +0.03, -0.03, +0.03, -0.03... every frame
+            let frameSign = frame % 2 == 0 ? 1.0 : -1.0
+            let frameNoise = Array(repeating: jitterAmplitude * frameSign, count: 20)
 
-        for frame in 0..<10 {
             // Generate noisy points for this frame
             var frameNoisyPoints: [CGPoint] = []
             for (idx, pt) in cleanPoints.enumerated() {
-                let noise = frameNoisePatterns[frame][idx]
+                let noise = frameNoise[idx]
                 frameNoisyPoints.append(CGPoint(x: max(0.02, min(0.98, pt.x + noise)), y: pt.y))
             }
-            // Fit quadratic on this frame's noisy points
-            let (a, b, c) = detector.fitQuadratic(points: frameNoisyPoints, isLeft: true)!
+
+            // Raw quadratic fit on this frame's noisy points
+            let (aRaw, bRaw, cRaw) = try XCTUnwrap(
+                detector.fitQuadratic(points: frameNoisyPoints, isLeft: true),
+                "fitQuadratic should succeed on noisy points for frame \(frame)"
+            )
+            let rawSampled = detector.sampleQuadraticPoints(a: aRaw, b: bRaw, c: cRaw, startY: 0.42, endY: 0.95)
+            rawBottomXs.append(rawSampled.last!.x)
 
             // Kalman predict + update
             kf.predict()
-            kf.update(measured: [a, b, c])
+            kf.update(measured: [aRaw, bRaw, cRaw])
             let state = kf.getState()
-            kalmanSmoothed = detector.sampleQuadraticPoints(a: state[0], b: state[1], c: state[2], startY: 0.42, endY: 0.95)
+            let kalmanSampled = detector.sampleQuadraticPoints(a: state[0], b: state[1], c: state[2], startY: 0.42, endY: 0.95)
+            kalmanBottomXs.append(kalmanSampled.last!.x)
         }
 
-        // Kalman-smoothed points should have less jitter than raw fitted points
-        var rawJitter: Double = 0
-        var kalmanJitter: Double = 0
-        for i in 1..<20 {
-            rawJitter += abs(rawSampled[i].x - rawSampled[i-1].x)
-            kalmanJitter += abs(kalmanSmoothed[i].x - kalmanSmoothed[i-1].x)
+        // Measure mean frame-to-frame jump |bottomX[t] - bottomX[t-1]| across frames 2..<12
+        // (skip frame 0 since Kalman hasn't had prior predict, skip frame 1 for first transition)
+        var rawFrameToFrameJitter: Double = 0
+        var kalmanFrameToFrameJitter: Double = 0
+        let measurementFrames = numFrames - 2 // frames 2..<12 = 10 transitions
+        for i in 2..<numFrames {
+            rawFrameToFrameJitter += abs(rawBottomXs[i] - rawBottomXs[i-1])
+            kalmanFrameToFrameJitter += abs(kalmanBottomXs[i] - kalmanBottomXs[i-1])
         }
-        rawJitter /= 19
-        kalmanJitter /= 19
+        rawFrameToFrameJitter /= Double(measurementFrames)
+        kalmanFrameToFrameJitter /= Double(measurementFrames)
 
-        XCTAssertLessThan(kalmanJitter, rawJitter, "Kalman filter should suppress high-frequency jitter (kalmanJitter=\(kalmanJitter) < rawJitter=\(rawJitter))")
+        // Assert at least 50% temporal jitter attenuation
+        XCTAssertLessThan(
+            kalmanFrameToFrameJitter,
+            rawFrameToFrameJitter * 0.5,
+            "Kalman filter should attenuate frame-to-frame jitter by ≥50% (kalman=\(kalmanFrameToFrameJitter), raw=\(rawFrameToFrameJitter))"
+        )
     }
 
-    /// Test quadratic rejection (min points) and linear fallback.
-    /// With outlier filter (|dx| <= 0.06), |a| > 1.2 is physically unreachable for valid lanes.
-    /// This test verifies the fallback mechanism: quadratic needs >=5 points, linear needs >=4.
-    func testRegularizeLaneRail_CurvatureGuardFallback() {
+    /// Test true |a| > 1.2 curvature rejection and linear fallback.
+    /// Constructs 11 points along sharp parabola x(y) = 1.5*y^2 - 2.5*y + 1.2354 (a = 1.5 > 1.2)
+    /// with valid left-rail chord slope (-0.64 in [-2.2, -0.08]) and adjacent |dx| <= 0.05 (passes spike filter).
+    func testRegularizeLaneRail_CurvatureGuardFallback() throws {
         let detector = LaneDetector()
 
-        // 4 points: quadratic needs 5 (returns nil), linear needs 4 (succeeds)
-        let fourPoints: [CGPoint] = [
-            CGPoint(x: 0.45, y: 0.42),
-            CGPoint(x: 0.40, y: 0.57),
-            CGPoint(x: 0.35, y: 0.72),
-            CGPoint(x: 0.30, y: 0.87)
+        // Sharp parabola: a = 1.5 (> 1.2), b = -2.5, c = 1.2354
+        // x(0.42) = 0.45, x(0.82) = 0.194, chord slope = -0.64 (valid left rail)
+        // y from 0.42 to 0.82, step 0.04: adjacent |dx| = |(3*y - 2.5)| * 0.04 <= 0.05 (passes spike filter)
+        let sharpCurvePoints: [CGPoint] = [
+            CGPoint(x: 0.4500, y: 0.42),
+            CGPoint(x: 0.4052, y: 0.46),
+            CGPoint(x: 0.3652, y: 0.50),
+            CGPoint(x: 0.3300, y: 0.54),
+            CGPoint(x: 0.2996, y: 0.58),
+            CGPoint(x: 0.2740, y: 0.62),
+            CGPoint(x: 0.2532, y: 0.66),
+            CGPoint(x: 0.2372, y: 0.70),
+            CGPoint(x: 0.2260, y: 0.74),
+            CGPoint(x: 0.2196, y: 0.78),
+            CGPoint(x: 0.2180, y: 0.82)
         ]
 
-        // fitQuadratic should reject due to insufficient points (< 5)
-        let quadResult = detector.fitQuadratic(points: fourPoints, isLeft: true)
-        XCTAssertNil(quadResult, "fitQuadratic should reject with < 5 points")
+        // fitQuadratic should reject due to |a| = 1.5 > 1.2 (curvature guard)
+        let quadResult = detector.fitQuadratic(points: sharpCurvePoints, isLeft: true)
+        XCTAssertNil(quadResult, "fitQuadratic should reject |a| > 1.2 (curvature guard)")
 
-        // regularizeLaneRail should fall back to linear fit (valid left lane slope ~ -0.21)
-        let regularized = detector.regularizeLaneRail(fourPoints, isLeft: true)
-        XCTAssertNotNil(regularized, "regularizeLaneRail should fall back to linear when quadratic fails")
-        XCTAssertEqual(regularized?.count, 20, "Fallback linear should produce 20 points")
+        // regularizeLaneRail should fall back to linear fit
+        let regularized = detector.regularizeLaneRail(sharpCurvePoints, isLeft: true)
+        let reg = try XCTUnwrap(regularized, "regularizeLaneRail should fall back to linear when quadratic fails")
+        XCTAssertEqual(reg.count, 20, "Fallback linear should produce 20 points")
+
+        // Verify monotonic y progression (top to bottom)
+        for i in 1..<reg.count {
+            XCTAssertGreaterThan(reg[i].y, reg[i-1].y, "Points must be monotonic in y")
+        }
     }
 
     /// Test clean reset of both Kalman filters on stop().
