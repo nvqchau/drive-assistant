@@ -66,18 +66,74 @@ jobs:
           retention-days: 7
 
       - name: Update Coverage Badge JSON
+        if: always()
         run: |
-          COV=$(xcrun xccov view --report --only-targets --json build/TestResults.xcresult | python3 -c "
+          # Parse test results (summary format uses passedTests/failedTests)
+          TEST_SUMMARY=$(xcrun xcresulttool get test-results summary --path build/TestResults.xcresult 2>/dev/null || echo "{}")
+          PASSED=$(echo "$TEST_SUMMARY" | python3 -c "
           import sys, json
-          data = json.load(sys.stdin)
-          targets = data if isinstance(data, list) else data.get('targets', [])
-          app = next((t for t in targets if t['name'] == 'DriveAssistant.app'), targets[0])
-          print(round(app['lineCoverage'] * 100, 1))
+          try:
+            data = json.load(sys.stdin)
+            print(data.get('passedTests', data.get('passed', 0)))
+          except:
+            print(0)
+          ")
+          FAILED=$(echo "$TEST_SUMMARY" | python3 -c "
+          import sys, json
+          try:
+            data = json.load(sys.stdin)
+            print(data.get('failedTests', data.get('failed', 0)))
+          except:
+            print(0)
+          ")
+          # Fallback to legacy format if summary doesn't work
+          if [ "$PASSED" = "0" ] && [ "$FAILED" = "0" ]; then
+            LEGACY_JSON=$(xcrun xcresulttool get --legacy --format json --path build/TestResults.xcresult 2>/dev/null || echo "{}")
+            PASSED=$(echo "$LEGACY_JSON" | python3 -c "
+            import sys, json
+            try:
+              data = json.load(sys.stdin)
+              metrics = data.get('metrics', {})
+              total = int(metrics.get('testsCount', {}).get('_value', 0))
+              failed = int(metrics.get('testsFailedCount', {}).get('_value', 0))
+              print(total - failed)
+            except:
+              print(0)
+            ")
+            FAILED=$(echo "$LEGACY_JSON" | python3 -c "
+            import sys, json
+            try:
+              data = json.load(sys.stdin)
+              metrics = data.get('metrics', {})
+              print(int(metrics.get('testsFailedCount', {}).get('_value', 0)))
+            except:
+              print(0)
+            ")
+          fi
+
+          # Parse coverage
+          COV=$(xcrun xccov view --report --only-targets --json build/TestResults.xcresult 2>/dev/null | python3 -c "
+          import sys, json
+          try:
+            data = json.load(sys.stdin)
+            targets = data if isinstance(data, list) else data.get('targets', [])
+            app = next((t for t in targets if t['name'] == 'DriveAssistant.app'), targets[0])
+            print(round(app['lineCoverage'] * 100, 1))
+          except:
+            print(0.0)
           ")
 
           COLOR="red"
           if (( $(echo "$COV >= 80" | bc -l) )); then COLOR="brightgreen"
           elif (( $(echo "$COV >= 60" | bc -l) )); then COLOR="yellow"
+          fi
+
+          # Determine test badge color and message
+          TEST_COLOR="brightgreen"
+          TEST_MSG="${PASSED} Passed"
+          if [ "$FAILED" -gt 0 ]; then
+            TEST_COLOR="red"
+            TEST_MSG="${PASSED} Passed, ${FAILED} Failed"
           fi
 
           mkdir -p /tmp/badge-repo
@@ -86,7 +142,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git remote add origin "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git"
-          git checkout -b badges
+          git checkout -b badges 2>/dev/null || git checkout badges 2>/dev/null || git checkout -b badges
 
           cat <<EOF > coverage.json
           {
@@ -97,6 +153,15 @@ jobs:
           }
           EOF
 
-          git add coverage.json
-          git commit -m "chore: update coverage badge to ${COV}%"
+          cat <<EOF > tests.json
+          {
+            "schemaVersion": 1,
+            "label": "Unit Tests",
+            "message": "${TEST_MSG}",
+            "color": "${TEST_COLOR}"
+          }
+          EOF
+
+          git add coverage.json tests.json
+          git commit -m "chore: update coverage badge to ${COV}% and tests badge to ${TEST_MSG}"
           git push origin badges --force

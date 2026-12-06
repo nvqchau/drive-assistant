@@ -4,7 +4,7 @@
 ![Platform](https://img.shields.io/badge/Platform-iOS_16.0%2B-000000?logo=apple&logoColor=white)
 ![Swift](https://img.shields.io/badge/Swift-5.7%2B-F05138?logo=swift&logoColor=white)
 ![CoreML](https://img.shields.io/badge/CoreML-Traffic--86--Class_%7C_UFLDv2-34C759?logo=apple&logoColor=white)
-![Tests](https://img.shields.io/badge/Unit_Tests-138_Passed-brightgreen)
+![Tests](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/nvqchau/drive-assistant/badges/tests.json)
 ![Coverage](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/nvqchau/drive-assistant/badges/coverage.json)
 ![Region](https://img.shields.io/badge/Traffic_Rules-Vietnam_TT38-DA251D)
 ![GitHub last commit](https://img.shields.io/github/last-commit/nvqchau/drive-assistant?color=blue)
@@ -242,8 +242,7 @@ xcodebuild test \
 ---
 
 ### Testing & Code Coverage
-- **138 unit tests** across 7 suites: `BusinessLogicCoverageTests`, `ByteTrackerTests`, `ConcurrencyTests`, `FCWAndStopAndGoTests`, `LaneAndMotionTests`, `SpeedCameraTests`, `TT38AndTSRPrecedenceTests`, `TrafficSignDetectorProcessObservationsTests`, `VisionFixtureTests`, `VideoReplayTests`, `RoadMetadataParsingTests`, `SpeedCameraTests`, `TrafficSignDetectorProcessObservationsTests`, `VisionFixtureTests`, `VideoReplayTests`, `RoadMetadataParsingTests`, `SpeedCameraTests`, `TrafficSignDetectorProcessObservationsTests`, `VisionFixtureTests`, `VideoReplayTests`.
-- **Coverage: 67.39%** (7563/11223 lines) for `DriveAssistant.app` target.
+- **139 unit tests** across 10 suites: `BusinessLogicCoverageTests`, `ByteTrackerTests`, `ConcurrencyTests`, `FCWAndStopAndGoTests`, `LaneAndMotionTests`, `RoadMetadataParsingTests`, `SpeedCameraTests`, `TT38AndTSRPrecedenceTests`, `TrafficSignDetectorProcessObservationsTests`, `VideoReplayTests`, `VisionFixtureTests`.
 - **Key coverage tests (`BusinessLogicCoverageTests`):**
   - `TC01`: Manual speed sign tap clear → reverts to TT38 statutory
   - `TC02`: 3-tier auto display theme fallback (camera → astronomical → clock)
