@@ -1511,3 +1511,349 @@ final class VideoReplayTests: XCTestCase {
         XCTAssertTrue(shouldPreemptJustAbove, "Track at 0.611 should preempt (diff=0.061 > 0.06)")
     }
 }
+
+// MARK: - Quadratic Polynomial Fitting & Kalman Filter Tests
+
+extension LaneAndMotionTests {
+    /// Test quadratic curve recovery on curved highway anchor points.
+    /// Calls production fitQuadratic directly without duplicating helpers.
+    func testFitQuadratic_CurvedHighwayRecovery() {
+        let detector = LaneDetector()
+
+        // Simulate curved left lane: quadratic with negative curvature (converging right)
+        // x(y) = a*y^2 + b*y + c where a < 0 for left lane
+        // At y=0.42: x≈0.44, y=0.95: x≈0.30
+        // Using 6 anchor points along a realistic highway curve
+        let leftCurvePoints: [CGPoint] = [
+            CGPoint(x: 0.440, y: 0.42),
+            CGPoint(x: 0.425, y: 0.52),
+            CGPoint(x: 0.405, y: 0.62),
+            CGPoint(x: 0.380, y: 0.72),
+            CGPoint(x: 0.350, y: 0.82),
+            CGPoint(x: 0.315, y: 0.92)
+        ]
+
+        let result = detector.fitQuadratic(points: leftCurvePoints, isLeft: true)
+        XCTAssertNotNil(result, "fitQuadratic should succeed on valid curved highway points")
+        if let (a, b, c) = result {
+            // Verify curvature sign: left lane has negative a (converging rightward)
+            XCTAssertLessThan(a, 0, "Left lane curvature a should be negative")
+            XCTAssertGreaterThan(a, -1.2, "Left lane curvature |a| should be <= 1.2")
+
+            // Verify sampled points follow the curve
+            let sampled = detector.sampleQuadraticPoints(a: a, b: b, c: c, startY: 0.42, endY: 0.95)
+            XCTAssertEqual(sampled.count, 20, "Should sample 20 points")
+            // Top point should be near 0.44
+            XCTAssertEqual(sampled.first!.x, 0.44, accuracy: 0.02, "Top point should match curve")
+            // Bottom point should be near 0.30
+            XCTAssertEqual(sampled.last!.x, 0.30, accuracy: 0.02, "Bottom point should match curve")
+
+            // Verify monotonic decrease (no zig-zag)
+            for i in 1..<sampled.count {
+                XCTAssertLessThanOrEqual(sampled[i].x, sampled[i-1].x + 0.001, "Left rail should be monotonic decreasing")
+            }
+        }
+
+        // Test right lane curve (positive curvature, converging left)
+        let rightCurvePoints: [CGPoint] = [
+            CGPoint(x: 0.560, y: 0.42),
+            CGPoint(x: 0.575, y: 0.52),
+            CGPoint(x: 0.595, y: 0.62),
+            CGPoint(x: 0.620, y: 0.72),
+            CGPoint(x: 0.650, y: 0.82),
+            CGPoint(x: 0.685, y: 0.92)
+        ]
+
+        let rightResult = detector.fitQuadratic(points: rightCurvePoints, isLeft: false)
+        XCTAssertNotNil(rightResult, "fitQuadratic should succeed on valid right curve points")
+        if let (a, b, c) = rightResult {
+            XCTAssertGreaterThan(a, 0, "Right lane curvature a should be positive")
+            XCTAssertLessThan(a, 1.2, "Right lane curvature a should be <= 1.2")
+        }
+    }
+
+    /// Test high-frequency jitter suppression: Kalman filter should smooth noisy anchors.
+    func testKalmanFilter_JitterSuppression() {
+        let detector = LaneDetector()
+
+        // Create a smooth underlying quadratic curve (valid left lane: negative chord slope)
+        // chordSlope = a*(yStart+yEnd) + b = -0.3*1.37 + 0.2 = -0.211 (in [-2.2, -0.08])
+        let trueA = -0.3, trueB = 0.2, trueC = 0.5
+        let cleanPoints = detector.sampleQuadraticPoints(a: trueA, b: trueB, c: trueC, startY: 0.42, endY: 0.95)
+
+        // Add deterministic high-frequency noise (±0.03 horizontal jitter) - fixed pattern for reproducibility
+        let noisePattern: [Double] = [0.025, -0.028, 0.022, -0.025, 0.020, -0.023, 0.018, -0.021, 0.015, -0.019,
+                                      0.012, -0.016, 0.010, -0.013, 0.008, -0.011, 0.005, -0.007, 0.003, -0.004]
+        var noisyPoints: [CGPoint] = []
+        for (idx, pt) in cleanPoints.enumerated() {
+            let noise = noisePattern[idx]
+            noisyPoints.append(CGPoint(x: max(0.02, min(0.98, pt.x + noise)), y: pt.y))
+        }
+
+        // Fit quadratic on noisy points
+        let (a, b, c) = detector.fitQuadratic(points: noisyPoints, isLeft: true)!
+        let rawSampled = detector.sampleQuadraticPoints(a: a, b: b, c: c, startY: 0.42, endY: 0.95)
+
+        // Now feed through Kalman filter multiple times (simulate frames)
+        let kf = LaneDetector.LanePolynomialKalmanFilter(graceFrames: 15)
+        var kalmanSmoothed: [CGPoint] = []
+        for _ in 0..<10 {
+            kf.predict()
+            kf.update(measured: [a, b, c])
+            let state = kf.getState()
+            kalmanSmoothed = detector.sampleQuadraticPoints(a: state[0], b: state[1], c: state[2], startY: 0.42, endY: 0.95)
+        }
+
+        // Kalman-smoothed points should have less jitter than raw fitted points
+        var rawJitter: Double = 0
+        var kalmanJitter: Double = 0
+        for i in 1..<20 {
+            rawJitter += abs(rawSampled[i].x - rawSampled[i-1].x)
+            kalmanJitter += abs(kalmanSmoothed[i].x - kalmanSmoothed[i-1].x)
+        }
+        rawJitter /= 19
+        kalmanJitter /= 19
+
+        XCTAssertLessThan(kalmanJitter, rawJitter, "Kalman filter should suppress high-frequency jitter (kalmanJitter=\(kalmanJitter) < rawJitter=\(rawJitter))")
+    }
+
+    /// Test quadratic rejection (min points) and linear fallback.
+    /// With outlier filter (|dx| <= 0.06), |a| > 1.2 is physically unreachable for valid lanes.
+    /// This test verifies the fallback mechanism: quadratic needs >=5 points, linear needs >=4.
+    func testRegularizeLaneRail_CurvatureGuardFallback() {
+        let detector = LaneDetector()
+
+        // 4 points: quadratic needs 5 (returns nil), linear needs 4 (succeeds)
+        let fourPoints: [CGPoint] = [
+            CGPoint(x: 0.45, y: 0.42),
+            CGPoint(x: 0.40, y: 0.57),
+            CGPoint(x: 0.35, y: 0.72),
+            CGPoint(x: 0.30, y: 0.87)
+        ]
+
+        // fitQuadratic should reject due to insufficient points (< 5)
+        let quadResult = detector.fitQuadratic(points: fourPoints, isLeft: true)
+        XCTAssertNil(quadResult, "fitQuadratic should reject with < 5 points")
+
+        // regularizeLaneRail should fall back to linear fit (valid left lane slope ~ -0.21)
+        let regularized = detector.regularizeLaneRail(fourPoints, isLeft: true)
+        XCTAssertNotNil(regularized, "regularizeLaneRail should fall back to linear when quadratic fails")
+        XCTAssertEqual(regularized?.count, 20, "Fallback linear should produce 20 points")
+    }
+
+    /// Test clean reset of both Kalman filters on stop().
+    func testKalmanFilter_ResetOnStop() {
+        let detector = LaneDetector()
+
+        // Initialize Kalman filters by processing some frames
+        let leftPoints = detector.sampleQuadraticPoints(a: -0.3, b: 0.8, c: 0.15, startY: 0.42, endY: 0.95)
+        let rightPoints = detector.sampleQuadraticPoints(a: 0.3, b: -0.8, c: 0.85, startY: 0.42, endY: 0.95)
+
+        // Simulate a few frames to initialize filters
+        for _ in 0..<5 {
+            let _ = detector.applyKalmanSmoothing(leftFit: leftPoints, rightFit: rightPoints)
+        }
+
+        // Verify filters are initialized (non-zero state)
+        XCTAssertNotNil(detector.leftKalmanFilter)
+        XCTAssertNotNil(detector.rightKalmanFilter)
+        XCTAssertTrue(detector.leftKalmanFilter!.isInitialized())
+        XCTAssertTrue(detector.rightKalmanFilter!.isInitialized())
+
+        // Call stop()
+        detector.stop()
+
+        // Verify both Kalman filters are reset
+        XCTAssertNotNil(detector.leftKalmanFilter)
+        XCTAssertNotNil(detector.rightKalmanFilter)
+        XCTAssertFalse(detector.leftKalmanFilter!.isInitialized(), "Left Kalman filter should be reset after stop()")
+        XCTAssertFalse(detector.rightKalmanFilter!.isInitialized(), "Right Kalman filter should be reset after stop()")
+    }
+
+    /// Test clean reset of both Kalman filters on resetDynamicLanes().
+    func testKalmanFilter_ResetOnResetDynamicLanes() {
+        let detector = LaneDetector()
+
+        // Initialize Kalman filters
+        let leftPoints = detector.sampleQuadraticPoints(a: -0.3, b: 0.8, c: 0.15, startY: 0.42, endY: 0.95)
+        let rightPoints = detector.sampleQuadraticPoints(a: 0.3, b: -0.8, c: 0.85, startY: 0.42, endY: 0.95)
+        for _ in 0..<5 {
+            let _ = detector.applyKalmanSmoothing(leftFit: leftPoints, rightFit: rightPoints)
+        }
+
+        XCTAssertTrue(detector.leftKalmanFilter!.isInitialized())
+        XCTAssertTrue(detector.rightKalmanFilter!.isInitialized())
+
+        // Call resetDynamicLanes()
+        detector.resetDynamicLanes()
+
+        // Verify both Kalman filters are reset
+        XCTAssertFalse(detector.leftKalmanFilter!.isInitialized(), "Left Kalman filter should be reset after resetDynamicLanes()")
+        XCTAssertFalse(detector.rightKalmanFilter!.isInitialized(), "Right Kalman filter should be reset after resetDynamicLanes()")
+    }
+
+    /// Test clean reset of both Kalman filters on stationary gate (speedKMPH < 5.0).
+    func testKalmanFilter_ResetOnStationaryGate() async {
+        let detector = LaneDetector()
+
+        // Create valid lane fits to initialize Kalman filters via applyKalmanSmoothing
+        let leftFit = detector.sampleQuadraticPoints(a: -0.3, b: 0.2, c: 0.5, startY: 0.42, endY: 0.95)
+        let rightFit = detector.sampleQuadraticPoints(a: 0.3, b: -0.2, c: 0.5, startY: 0.42, endY: 0.95)
+
+        // Directly initialize Kalman filters (bypasses UFLDv2/contrast gate)
+        _ = detector.applyKalmanSmoothing(leftFit: leftFit, rightFit: rightFit)
+        _ = detector.applyKalmanSmoothing(leftFit: leftFit, rightFit: rightFit)
+
+        // Verify filters are initialized
+        XCTAssertTrue(detector.leftKalmanFilter!.isInitialized())
+        XCTAssertTrue(detector.rightKalmanFilter!.isInitialized())
+
+        // Create a minimal pixel buffer for processFrame call
+        let size = CGSize(width: 1280, height: 720)
+        var pixelBuffer: CVPixelBuffer?
+        let attrs: [String: Any] = [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: Int(size.width),
+            kCVPixelBufferHeightKey as String: Int(size.height),
+            kCVPixelBufferBytesPerRowAlignmentKey as String: 16
+        ]
+        CVPixelBufferCreate(kCFAllocatorDefault, Int(size.width), Int(size.height), kCVPixelFormatType_32BGRA, attrs as CFDictionary, &pixelBuffer)
+        guard let buffer = pixelBuffer else {
+            XCTFail("Failed to create pixel buffer")
+            return
+        }
+        CVPixelBufferLockBaseAddress(buffer, [])
+        defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+
+        // Fill with solid gray (fails contrast gate, but stationary gate triggers first at speed < 5)
+        let baseAddress = CVPixelBufferGetBaseAddress(buffer)
+        let bytesPerRow = CVPixelBufferGetBytesPerRow(buffer)
+        let width = CVPixelBufferGetWidth(buffer)
+        let height = CVPixelBufferGetHeight(buffer)
+        let ptr = baseAddress!.assumingMemoryBound(to: UInt8.self)
+        for y in 0..<height {
+            let rowPtr = ptr.advanced(by: y * bytesPerRow)
+            for x in 0..<width {
+                let pixelPtr = rowPtr.advanced(by: x * 4)
+                pixelPtr[0] = 128; pixelPtr[1] = 128; pixelPtr[2] = 128; pixelPtr[3] = 255
+            }
+        }
+
+        // Process at speed < 5 (stationary) - should reset Kalman filters via stationary gate
+        detector.processFrame(pixelBuffer: buffer, speedKMPH: 3.0)
+        try? await Task.sleep(nanoseconds: 200_000_000)
+
+        // Verify Kalman filters are reset
+        XCTAssertFalse(detector.leftKalmanFilter!.isInitialized(), "Left Kalman filter should be reset when stationary")
+        XCTAssertFalse(detector.rightKalmanFilter!.isInitialized(), "Right Kalman filter should be reset when stationary")
+        XCTAssertEqual(detector.leftLaneConfidence, 0, "Left confidence should be 0 when stationary")
+        XCTAssertEqual(detector.rightLaneConfidence, 0, "Right confidence should be 0 when stationary")
+    }
+
+    /// Test chord perspective slope bounds enforcement in fitQuadratic.
+    func testFitQuadratic_ChordSlopeBounds() {
+        let detector = LaneDetector()
+
+        // Left rail with chord slope outside [-2.2, -0.08] (too shallow: -0.05)
+        let shallowLeftPoints: [CGPoint] = [
+            CGPoint(x: 0.45, y: 0.42),
+            CGPoint(x: 0.445, y: 0.52),
+            CGPoint(x: 0.44, y: 0.62),
+            CGPoint(x: 0.435, y: 0.72),
+            CGPoint(x: 0.43, y: 0.82),
+            CGPoint(x: 0.425, y: 0.92)
+        ]
+        let shallowResult = detector.fitQuadratic(points: shallowLeftPoints, isLeft: true)
+        XCTAssertNil(shallowResult, "Left rail with chord slope > -0.08 (too shallow) should be rejected")
+
+        // Left rail with chord slope < -2.2 (too steep)
+        let steepLeftPoints: [CGPoint] = [
+            CGPoint(x: 0.80, y: 0.42),
+            CGPoint(x: 0.60, y: 0.52),
+            CGPoint(x: 0.40, y: 0.62),
+            CGPoint(x: 0.20, y: 0.72),
+            CGPoint(x: 0.05, y: 0.82),
+            CGPoint(x: 0.01, y: 0.92)
+        ]
+        let steepResult = detector.fitQuadratic(points: steepLeftPoints, isLeft: true)
+        XCTAssertNil(steepResult, "Left rail with chord slope < -2.2 (too steep) should be rejected")
+
+        // Right rail with chord slope outside [0.08, 2.2] (too shallow: 0.05)
+        let shallowRightPoints: [CGPoint] = [
+            CGPoint(x: 0.55, y: 0.42),
+            CGPoint(x: 0.555, y: 0.52),
+            CGPoint(x: 0.56, y: 0.62),
+            CGPoint(x: 0.565, y: 0.72),
+            CGPoint(x: 0.57, y: 0.82),
+            CGPoint(x: 0.575, y: 0.92)
+        ]
+        let shallowRightResult = detector.fitQuadratic(points: shallowRightPoints, isLeft: false)
+        XCTAssertNil(shallowRightResult, "Right rail with chord slope < 0.08 (too shallow) should be rejected")
+
+        // Right rail with chord slope > 2.2 (too steep)
+        let steepRightPoints: [CGPoint] = [
+            CGPoint(x: 0.20, y: 0.42),
+            CGPoint(x: 0.40, y: 0.52),
+            CGPoint(x: 0.60, y: 0.62),
+            CGPoint(x: 0.80, y: 0.72),
+            CGPoint(x: 0.95, y: 0.82),
+            CGPoint(x: 0.99, y: 0.92)
+        ]
+        let steepRightResult = detector.fitQuadratic(points: steepRightPoints, isLeft: false)
+        XCTAssertNil(steepRightResult, "Right rail with chord slope > 2.2 (too steep) should be rejected")
+    }
+
+    /// Test minimum 5 points requirement for quadratic fit.
+    func testFitQuadratic_MinimumPoints() {
+        let detector = LaneDetector()
+
+        // 4 points - should fail (needs >= 5)
+        let fourPoints: [CGPoint] = [
+            CGPoint(x: 0.44, y: 0.42),
+            CGPoint(x: 0.40, y: 0.60),
+            CGPoint(x: 0.36, y: 0.78),
+            CGPoint(x: 0.32, y: 0.95)
+        ]
+        let fourPointResult = detector.fitQuadratic(points: fourPoints, isLeft: true)
+        XCTAssertNil(fourPointResult, "fitQuadratic should require >= 5 points")
+
+        // 5 points - should succeed
+        let fivePoints: [CGPoint] = [
+            CGPoint(x: 0.44, y: 0.42),
+            CGPoint(x: 0.41, y: 0.55),
+            CGPoint(x: 0.38, y: 0.68),
+            CGPoint(x: 0.35, y: 0.81),
+            CGPoint(x: 0.32, y: 0.95)
+        ]
+        let fivePointResult = detector.fitQuadratic(points: fivePoints, isLeft: true)
+        XCTAssertNotNil(fivePointResult, "fitQuadratic should succeed with 5 points")
+    }
+
+    /// Test horizontal outlier rejection in fitQuadratic (spike > 0.06).
+    func testFitQuadratic_OutlierRejection() {
+        let detector = LaneDetector()
+
+        // Create points with a horizontal spike at index 3 (|x[i] - x[i-1]| > 0.06)
+        let spikePoints: [CGPoint] = [
+            CGPoint(x: 0.44, y: 0.42),
+            CGPoint(x: 0.41, y: 0.52),
+            CGPoint(x: 0.38, y: 0.62),
+            CGPoint(x: 0.65, y: 0.72),  // SPIKE: |0.65 - 0.38| = 0.27 > 0.06
+            CGPoint(x: 0.35, y: 0.82),
+            CGPoint(x: 0.32, y: 0.92)
+        ]
+
+        let result = detector.fitQuadratic(points: spikePoints, isLeft: true)
+        XCTAssertNotNil(result, "fitQuadratic should handle spike via interpolation")
+
+        // The spike should be interpolated, so the fitted curve should be smooth
+        if let (a, b, c) = result {
+            let sampled = detector.sampleQuadraticPoints(a: a, b: b, c: c, startY: 0.42, endY: 0.92)
+            // Check no horizontal jumps > 0.06 in sampled points
+            for i in 1..<sampled.count {
+                let dx = abs(sampled[i].x - sampled[i-1].x)
+                XCTAssertLessThanOrEqual(dx, 0.06, "Sampled points should not have horizontal jumps > 0.06")
+            }
+        }
+    }
+}

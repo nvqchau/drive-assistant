@@ -45,6 +45,292 @@ final class LaneDetector: ObservableObject {
         )
     }
 
+    // MARK: - 1D Coefficient Kalman Filter for Quadratic Polynomial
+    /// Lightweight Kalman filter tracking state vector [a, b, c] and 3x3 covariance matrix P
+    /// for quadratic polynomial x(y) = a*y^2 + b*y + c
+    internal final class LanePolynomialKalmanFilter {
+        // State vector [a, b, c]
+        private var state: [Double] = [0, 0, 0]
+        // 3x3 covariance matrix P (row-major)
+        private var P: [Double] = Array(repeating: 0, count: 9)
+        // Process noise covariance Q (diagonal)
+        private let Q: [Double]
+        // Measurement noise covariance R (diagonal)
+        private let R: [Double]
+        // Identity matrix
+        private let I: [Double] = [1,0,0, 0,1,0, 0,0,1]
+        // Grace frames counter for coasting during dropouts
+        private var framesSinceUpdate = 0
+        private let graceFrames: Int
+        private let logger = Logger(subsystem: "vn.ai.driveassistant", category: "LanePolynomialKalmanFilter")
+
+        init(processNoise: [Double] = [0.001, 0.001, 0.001], measurementNoise: [Double] = [0.01, 0.01, 0.01], graceFrames: Int = 15) {
+            self.Q = processNoise
+            self.R = measurementNoise
+            self.graceFrames = graceFrames
+            // Initialize P with large uncertainty (diagonal)
+            P = [100, 0, 0, 0, 100, 0, 0, 0, 100]
+        }
+
+        /// Predict step: x = F*x, P = F*P*F^T + Q (F = I for constant velocity model on coefficients)
+        func predict() {
+            // State transition F = I (coefficients assumed constant between frames)
+            // P = P + Q
+            for i in 0..<9 {
+                P[i] += Q[i % 3 == i / 3 ? 0 : 0] // Only diagonal Q
+            }
+            P[0] += Q[0]
+            P[4] += Q[1]
+            P[8] += Q[2]
+            framesSinceUpdate += 1
+        }
+
+        /// Update step with measured coefficients [a, b, c]
+        /// Kalman gain K = P * (P + R)^-1, state = state + K * (z - state), P = (I - K) * P
+        func update(measured: [Double]) {
+            guard measured.count == 3 else { return }
+            // Innovation: y = z - x
+            var innovation = [measured[0] - state[0], measured[1] - state[1], measured[2] - state[2]]
+            // Innovation covariance: S = P + R
+            var S = P
+            S[0] += R[0]
+            S[4] += R[1]
+            S[8] += R[2]
+            // Kalman gain: K = P * S^-1 (diagonal approximation for efficiency)
+            var K = [Double](repeating: 0, count: 9)
+            // Since P and S are nearly diagonal, K is diagonal
+            K[0] = P[0] / S[0]
+            K[4] = P[4] / S[4]
+            K[8] = P[8] / S[8]
+            // State update: x = x + K * y
+            state[0] += K[0] * innovation[0]
+            state[1] += K[4] * innovation[1]
+            state[2] += K[8] * innovation[2]
+            // Covariance update: P = (I - K) * P
+            // (I - K) is diagonal with elements (1 - K_ii)
+            P[0] *= (1 - K[0])
+            P[4] *= (1 - K[4])
+            P[8] *= (1 - K[8])
+            // Off-diagonals decay
+            for i in [1,2,3,5,6,7] {
+                P[i] *= 0.5
+            }
+            framesSinceUpdate = 0
+        }
+
+        /// Get current smoothed coefficients [a, b, c]
+        func getState() -> [Double] {
+            return state
+        }
+
+        /// Check if in grace period (coasting via predict without measurement)
+        func isInGracePeriod() -> Bool {
+            return framesSinceUpdate <= graceFrames
+        }
+
+        /// Reset filter to initial state
+        func reset() {
+            state = [0, 0, 0]
+            P = [100, 0, 0, 0, 100, 0, 0, 0, 100]
+            framesSinceUpdate = graceFrames
+        }
+
+        /// Check if filter has been initialized with measurements
+        func isInitialized() -> Bool {
+            return framesSinceUpdate < graceFrames || state[0] != 0 || state[1] != 0 || state[2] != 0
+        }
+    }
+
+    // MARK: - Quadratic Least-Squares Fitting
+    /// Solve 3x3 normal equations via Gaussian elimination for quadratic fit x(y) = a*y^2 + b*y + c
+    /// Returns (a, b, c) coefficients or nil if fewer than 5 points or matrix singular
+    /// Filters horizontal outlier spikes: rejects consecutive points with |x[i] - x[i-1]| > 0.06
+    /// Enforces curvature sanity bound |a| <= 1.2 AND chord perspective slope bounds:
+    ///   left rail chord slope in [-2.2, -0.08], right rail chord slope in [0.08, 2.2]
+    internal func fitQuadratic(points: [CGPoint], isLeft: Bool) -> (a: Double, b: Double, c: Double)? {
+        guard points.count >= 5 else { return nil }
+
+        // Sort by y ascending (top to bottom)
+        let sorted = points.sorted { $0.y < $1.y }
+
+        // Filter horizontal outlier spikes: |x[i] - x[i-1]| > 0.06
+        var filtered: [CGPoint] = []
+        for (i, pt) in sorted.enumerated() {
+            if i == 0 {
+                filtered.append(pt)
+            } else {
+                let prevX = filtered.last!.x
+                if abs(pt.x - prevX) <= 0.06 {
+                    filtered.append(pt)
+                } else {
+                    // Spike detected: interpolate between prev and next valid
+                    filtered.append(CGPoint(x: prevX, y: pt.y))
+                }
+            }
+        }
+        guard filtered.count >= 5 else { return nil }
+
+        // Build normal equations for quadratic: x = a*y^2 + b*y + c
+        // Sum over points: Σx = a*Σy² + b*Σy + c*N
+        //                   Σxy = a*Σy³ + b*Σy² + c*Σy
+        //                   Σxy² = a*Σy⁴ + b*Σy³ + c*Σy²
+        var sumY = 0.0, sumY2 = 0.0, sumY3 = 0.0, sumY4 = 0.0
+        var sumX = 0.0, sumXY = 0.0, sumXY2 = 0.0
+        for pt in filtered {
+            let y = pt.y
+            let y2 = y * y
+            let y3 = y2 * y
+            let y4 = y2 * y2
+            let x = pt.x
+            sumY += y
+            sumY2 += y2
+            sumY3 += y3
+            sumY4 += y4
+            sumX += x
+            sumXY += x * y
+            sumXY2 += x * y2
+        }
+        let n = Double(filtered.count)
+
+        // 3x3 matrix A and vector B for A * [a,b,c]^T = B
+        // [ Σy⁴  Σy³  Σy² ] [a]   [ Σxy² ]
+        // [ Σy³  Σy²  Σy  ] [b] = [ Σxy  ]
+        // [ Σy²  Σy   N   ] [c]   [ Σx   ]
+        var A = [
+            sumY4, sumY3, sumY2,
+            sumY3, sumY2, sumY,
+            sumY2, sumY,  n
+        ]
+        var B = [sumXY2, sumXY, sumX]
+
+        // Gaussian elimination with partial pivoting
+        for k in 0..<3 {
+            // Partial pivot: find row with max abs in column k
+            var maxRow = k
+            var maxVal = abs(A[k*3 + k])
+            for i in (k+1)..<3 {
+                let val = abs(A[i*3 + k])
+                if val > maxVal {
+                    maxVal = val
+                    maxRow = i
+                }
+            }
+            if maxVal < 1e-12 { return nil } // Singular matrix
+            if maxRow != k {
+                // Swap rows in A
+                for j in k..<3 {
+                    let tmp = A[k*3 + j]
+                    A[k*3 + j] = A[maxRow*3 + j]
+                    A[maxRow*3 + j] = tmp
+                }
+                // Swap in B
+                let tmpB = B[k]
+                B[k] = B[maxRow]
+                B[maxRow] = tmpB
+            }
+            // Eliminate below
+            for i in (k+1)..<3 {
+                let factor = A[i*3 + k] / A[k*3 + k]
+                for j in k..<3 {
+                    A[i*3 + j] -= factor * A[k*3 + j]
+                }
+                B[i] -= factor * B[k]
+            }
+        }
+        // Back substitution
+        var coeffs = [0.0, 0.0, 0.0]
+        for i in (0..<3).reversed() {
+            var sum = B[i]
+            for j in (i+1)..<3 {
+                sum -= A[i*3 + j] * coeffs[j]
+            }
+            coeffs[i] = sum / A[i*3 + i]
+        }
+
+        let a = coeffs[0]
+        let b = coeffs[1]
+        let c = coeffs[2]
+
+        // Curvature sanity bound: |a| <= 1.2
+        guard abs(a) <= 1.2 else { return nil }
+
+        // Chord perspective slope bounds using first and last points
+        let yStart = filtered.first!.y
+        let yEnd = filtered.last!.y
+        let xStart = a * yStart * yStart + b * yStart + c
+        let xEnd = a * yEnd * yEnd + b * yEnd + c
+        let chordSlope = (xEnd - xStart) / (yEnd - yStart)
+
+        if isLeft {
+            // Left rail: x decreases as y increases -> negative slope
+            guard chordSlope >= -2.2 && chordSlope <= -0.08 else { return nil }
+        } else {
+            // Right rail: x increases as y increases -> positive slope
+            guard chordSlope >= 0.08 && chordSlope <= 2.2 else { return nil }
+        }
+
+        return (a, b, c)
+    }
+
+    /// Sample 20 smooth points from quadratic polynomial x(y) = a*y^2 + b*y + c
+    /// Clamps y to [0.02, 0.98] and x to [0.02, 0.98]
+    internal func sampleQuadraticPoints(a: Double, b: Double, c: Double, startY: Double, endY: Double) -> [CGPoint] {
+        let clampedStartY = max(0.02, min(0.98, startY))
+        let clampedEndY = max(0.02, min(0.98, endY))
+        let steps = 20
+        var points: [CGPoint] = []
+        for i in 0..<steps {
+            let y = clampedStartY + (clampedEndY - clampedStartY) * Double(i) / Double(steps - 1)
+            let x = a * y * y + b * y + c
+            let clampedX = max(0.02, min(0.98, x))
+            points.append(CGPoint(x: clampedX, y: y))
+        }
+        return points
+    }
+
+    /// Fit linear regression as fallback (existing logic extracted for reuse)
+    private func fitLinearFallback(points: [CGPoint], isLeft: Bool) -> [CGPoint]? {
+        guard points.count >= 4 else { return nil }
+
+        var sumY = 0.0, sumY2 = 0.0
+        var sumX = 0.0, sumXY = 0.0
+        for pt in points {
+            sumY += pt.y
+            sumY2 += pt.y * pt.y
+            sumX += pt.x
+            sumXY += pt.x * pt.y
+        }
+        let n = Double(points.count)
+        let denom = n * sumY2 - sumY * sumY
+        guard abs(denom) > 1e-10 else { return nil }
+
+        let slope = (n * sumXY - sumX * sumY) / denom
+        let intercept = (sumX * sumY2 - sumY * sumXY) / denom
+
+        // Enforce perspective convergence slope bounds
+        if isLeft {
+            guard slope >= -2.2 && slope <= -0.08 else { return nil }
+        } else {
+            guard slope >= 0.08 && slope <= 2.2 else { return nil }
+        }
+
+        // Resample 20 evenly spaced points from y = max(0.42, minY) to y = min(0.95, maxY)
+        let minY = points.map { $0.y }.min() ?? 0.42
+        let maxY = points.map { $0.y }.max() ?? 0.95
+        let startY = max(0.42, minY)
+        let endY = min(0.95, maxY)
+        let steps = 20
+
+        var fitted: [CGPoint] = []
+        for i in 0..<steps {
+            let y = startY + (endY - startY) * Double(i) / Double(steps - 1)
+            let x = slope * y + intercept
+            let clampedX = max(0.02, min(0.98, x))
+            fitted.append(CGPoint(x: clampedX, y: y))
+        }
+        return fitted
+    }
+
     // MARK: - Departure State Machine
     enum DepartureState: Equatable {
         case none
@@ -82,6 +368,10 @@ final class LaneDetector: ObservableObject {
     private var emaLeftLane: [CGPoint]?
     private var emaRightLane: [CGPoint]?
     private let emaAlpha: CGFloat = 0.25
+
+    // 1D Coefficient Kalman Filters for quadratic polynomial smoothing
+    internal var leftKalmanFilter: LanePolynomialKalmanFilter?
+    internal var rightKalmanFilter: LanePolynomialKalmanFilter?
 
     // Internal state protected by stateLock
     private var internalLeftLanePoints: [CGPoint] = []
@@ -248,7 +538,9 @@ final class LaneDetector: ObservableObject {
                     await self?.diagnostics?.record(type: "ldws_debug", details: "skip=stationary speedKMPH=\(String(format: "%.1f", speedKMPH))")
                 }
             }
-            // Reset EMA and confidence to 0, return static trapezoid via grace window
+            // Reset Kalman filters, EMA, and confidence to 0, return static trapezoid
+            leftKalmanFilter?.reset()
+            rightKalmanFilter?.reset()
             stateLock.lock()
             internalLeftLanePoints = []
             internalRightLanePoints = []
@@ -295,8 +587,8 @@ final class LaneDetector: ObservableObject {
         if let model = ufldv2Model,
            let (leftFit, rightFit) = runUFLDv2Inference(pixelBuffer: pixelBuffer, imageSize: CGSize(width: width, height: height)) {
 
-            // Apply EMA smoothing with grace window
-            let (smoothedLeft, smoothedRight, leftConf, rightConf) = applyEMAWithGrace(leftFit: leftFit, rightFit: rightFit)
+            // Apply Kalman filter smoothing with grace window
+            let (smoothedLeft, smoothedRight, leftConf, rightConf) = applyKalmanSmoothing(leftFit: leftFit, rightFit: rightFit)
 
             // Single-Line Lane Synthesis
             var finalLeft = smoothedLeft
@@ -400,8 +692,8 @@ final class LaneDetector: ObservableObject {
         // Fit polynomial curves to lane lines (pass normalizedCropRect for consistent coordinate mapping)
         let (leftFit, rightFit) = fitLaneCurves(leftLines: leftLines, rightLines: rightLines, cropRect: normalizedCropRect, imageSize: CGSize(width: width, height: height))
 
-        // Apply EMA smoothing with grace window
-        let (smoothedLeft, smoothedRight, leftConf, rightConf) = applyEMAWithGrace(leftFit: leftFit, rightFit: rightFit)
+        // Apply Kalman filter smoothing with grace window
+        let (smoothedLeft, smoothedRight, leftConf, rightConf) = applyKalmanSmoothing(leftFit: leftFit, rightFit: rightFit)
 
         // Single-Line Lane Synthesis: if only ONE side detected with good confidence (>0.5),
         // synthesize the missing side using perspective lane width w(y) = 0.14 + 0.30 * ((y - 0.38) / (0.95 - 0.38))
@@ -771,8 +1063,11 @@ final class LaneDetector: ObservableObject {
         return (regularizedLeft, regularizedRight)
     }
 
-    /// Filter horizontal outlier spikes and fit smooth least-squares line, resample 20 points from y=max(0.42,minY) to y=min(0.95,maxY)
-    /// Enforces perspective slope bounds: left rail slope in [-2.2, -0.08], right rail slope in [0.08, 2.2]
+    /// Filter horizontal outlier spikes and fit quadratic polynomial (preferred) or linear fallback.
+    /// Tries fitQuadratic first (requires >= 5 points, |a| <= 1.2, chord slope bounds).
+    /// If quadratic fails or has too few points, gracefully falls back to linear regression.
+    /// Resamples 20 points from y in [max(0.42, minY), min(0.95, maxY)] clamped to [0.02, 0.98].
+    /// Enforces perspective slope bounds: left rail chord slope in [-2.2, -0.08], right rail chord slope in [0.08, 2.2].
     internal func regularizeLaneRail(_ rawPoints: [CGPoint], isLeft: Bool) -> [CGPoint]? {
         guard rawPoints.count >= 4 else { return nil }
 
@@ -796,47 +1091,18 @@ final class LaneDetector: ObservableObject {
         }
         guard filtered.count >= 4 else { return nil }
 
-        // Fit least-squares line x = m*y + c
-        var sumY = 0.0, sumY2 = 0.0
-        var sumX = 0.0, sumXY = 0.0
-        for pt in filtered {
-            sumY += pt.y
-            sumY2 += pt.y * pt.y
-            sumX += pt.x
-            sumXY += pt.x * pt.y
-        }
-        let n = Double(filtered.count)
-        let denom = n * sumY2 - sumY * sumY
-        guard abs(denom) > 1e-10 else { return nil }
-
-        let slope = (n * sumXY - sumX * sumY) / denom
-        let intercept = (sumX * sumY2 - sumY * sumXY) / denom
-
-        // Enforce perspective convergence slope bounds (reject inverted/vertical rails)
-        // Coordinate system: top-left origin, y increases downward
-        // Left rail: x DECREASES as y increases (e.g., 0.44 at y=0.42 -> 0.25 at y=0.95) -> NEGATIVE slope
-        // Right rail: x INCREASES as y increases (e.g., 0.56 at y=0.42 -> 0.75 at y=0.95) -> POSITIVE slope
-        if isLeft {
-            guard slope >= -2.2 && slope <= -0.08 else { return nil }
-        } else {
-            guard slope >= 0.08 && slope <= 2.2 else { return nil }
+        // Try quadratic fit first (requires >= 5 points)
+        if filtered.count >= 5,
+           let (a, b, c) = fitQuadratic(points: filtered, isLeft: isLeft) {
+            let minY = filtered.map { $0.y }.min() ?? 0.42
+            let maxY = filtered.map { $0.y }.max() ?? 0.95
+            let startY = max(0.42, minY)
+            let endY = min(0.95, maxY)
+            return sampleQuadraticPoints(a: a, b: b, c: c, startY: startY, endY: endY)
         }
 
-        // Resample 20 evenly spaced points from y = max(0.42, minY) to y = min(0.95, maxY)
-        let minY = filtered.map { $0.y }.min() ?? 0.42
-        let maxY = filtered.map { $0.y }.max() ?? 0.95
-        let startY = max(0.42, minY)
-        let endY = min(0.95, maxY)
-        let steps = 20
-
-        var regularized: [CGPoint] = []
-        for i in 0..<steps {
-            let y = startY + (endY - startY) * Double(i) / Double(steps - 1)
-            let x = slope * y + intercept
-            let clampedX = max(0.02, min(0.98, x))
-            regularized.append(CGPoint(x: clampedX, y: y))
-        }
-        return regularized
+        // Fallback to linear regression
+        return fitLinearFallback(points: filtered, isLeft: isLeft)
     }
 
     private func calculateROICropRect(imageExtent: CGRect) -> CGRect {
@@ -1074,69 +1340,99 @@ final class LaneDetector: ObservableObject {
         return fittedPoints
     }
     
-    // MARK: - EMA with Grace Window
-    private func applyEMAWithGrace(leftFit: [CGPoint]?, rightFit: [CGPoint]?) -> (left: [CGPoint], right: [CGPoint], leftConf: Float, rightConf: Float) {
+    // MARK: - Kalman Filter Smoothing with Grace Window
+    /// Apply 1D Kalman filter on quadratic polynomial coefficients [a, b, c] for each lane.
+    /// On valid fit: predict() + update(measuredCoefficients:) and sample 20 points along y in [startY, endY] clamped to [0.02, 0.98].
+    /// During dropouts (up to graceFrames = 15): coast via predict() before fading back to static fallback.
+    /// Preserves bottom lane-width guard (0.22 to 0.65) and Single-Line Synthesis.
+    internal func applyKalmanSmoothing(leftFit: [CGPoint]?, rightFit: [CGPoint]?) -> (left: [CGPoint], right: [CGPoint], leftConf: Float, rightConf: Float) {
         var leftConf: Float = 0
         var rightConf: Float = 0
-        var smoothedLeft = emaLeftLane ?? []
-        var smoothedRight = emaRightLane ?? []
-        
+        var smoothedLeft: [CGPoint] = []
+        var smoothedRight: [CGPoint] = []
+
+        // Initialize Kalman filters if needed
+        if leftKalmanFilter == nil { leftKalmanFilter = LanePolynomialKalmanFilter(graceFrames: graceFrames) }
+        if rightKalmanFilter == nil { rightKalmanFilter = LanePolynomialKalmanFilter(graceFrames: graceFrames) }
+
+        guard let leftKF = leftKalmanFilter, let rightKF = rightKalmanFilter else {
+            return ([], [], 0, 0)
+        }
+
         // LEFT lane
-        if let leftFit {
-            leftConf = 0.8
+        if let leftFit, leftFit.count >= 5,
+           let (a, b, c) = fitQuadratic(points: leftFit, isLeft: true) {
+            // Valid quadratic fit: predict + update
+            leftKF.predict()
+            leftKF.update(measured: [a, b, c])
+            let state = leftKF.getState()
+            let minY = leftFit.map { $0.y }.min() ?? 0.42
+            let maxY = leftFit.map { $0.y }.max() ?? 0.95
+            let startY = max(0.02, min(0.98, minY))
+            let endY = max(0.02, min(0.98, maxY))
+            smoothedLeft = sampleQuadraticPoints(a: state[0], b: state[1], c: state[2], startY: startY, endY: endY)
+            leftConf = 0.85
             framesSinceConfidentLeft = 0
-            if emaLeftLane == nil {
-                emaLeftLane = leftFit
-                smoothedLeft = leftFit
-            } else {
-                let minCount = min(emaLeftLane!.count, leftFit.count)
-                for i in 0..<minCount {
-                    emaLeftLane![i].x = emaAlpha * leftFit[i].x + (1 - emaAlpha) * emaLeftLane![i].x
-                    emaLeftLane![i].y = emaAlpha * leftFit[i].y + (1 - emaAlpha) * emaLeftLane![i].y
-                }
-                smoothedLeft = emaLeftLane!
-            }
         } else {
+            // No valid fit: coast via predict during grace period
+            leftKF.predict()
             framesSinceConfidentLeft += 1
-            if framesSinceConfidentLeft <= graceFrames {
-                // Grace period: hold last EMA with decaying confidence
+            if leftKF.isInGracePeriod(), let state = Optional(leftKF.getState()), state != [0, 0, 0] {
+                let startY = 0.42
+                let endY = 0.95
+                smoothedLeft = sampleQuadraticPoints(a: state[0], b: state[1], c: state[2], startY: startY, endY: endY)
                 leftConf = max(0.5 - Float(framesSinceConfidentLeft) * 0.5 / Float(graceFrames), 0.1)
-                smoothedLeft = emaLeftLane ?? []
             } else {
-                // Fade to static fallback
                 leftConf = 0
-                emaLeftLane = nil
                 smoothedLeft = []
             }
         }
-        
+
         // RIGHT lane
-        if let rightFit {
-            rightConf = 0.8
+        if let rightFit, rightFit.count >= 5,
+           let (a, b, c) = fitQuadratic(points: rightFit, isLeft: false) {
+            rightKF.predict()
+            rightKF.update(measured: [a, b, c])
+            let state = rightKF.getState()
+            let minY = rightFit.map { $0.y }.min() ?? 0.42
+            let maxY = rightFit.map { $0.y }.max() ?? 0.95
+            let startY = max(0.02, min(0.98, minY))
+            let endY = max(0.02, min(0.98, maxY))
+            smoothedRight = sampleQuadraticPoints(a: state[0], b: state[1], c: state[2], startY: startY, endY: endY)
+            rightConf = 0.85
             framesSinceConfidentRight = 0
-            if emaRightLane == nil {
-                emaRightLane = rightFit
-                smoothedRight = rightFit
-            } else {
-                let minCount = min(emaRightLane!.count, rightFit.count)
-                for i in 0..<minCount {
-                    emaRightLane![i].x = emaAlpha * rightFit[i].x + (1 - emaAlpha) * emaRightLane![i].x
-                    emaRightLane![i].y = emaAlpha * rightFit[i].y + (1 - emaAlpha) * emaRightLane![i].y
-                }
-                smoothedRight = emaRightLane!
-            }
         } else {
+            rightKF.predict()
             framesSinceConfidentRight += 1
-            if framesSinceConfidentRight <= graceFrames {
+            if rightKF.isInGracePeriod(), let state = Optional(rightKF.getState()), state != [0, 0, 0] {
+                let startY = 0.42
+                let endY = 0.95
+                smoothedRight = sampleQuadraticPoints(a: state[0], b: state[1], c: state[2], startY: startY, endY: endY)
                 rightConf = max(0.5 - Float(framesSinceConfidentRight) * 0.5 / Float(graceFrames), 0.1)
-                smoothedRight = emaRightLane ?? []
             } else {
                 rightConf = 0
-                emaRightLane = nil
                 smoothedRight = []
             }
         }
-        
+
+        // Bottom lane-width guard (0.22 to 0.65) - if violated, clear the rail deviating further from center
+        if !smoothedLeft.isEmpty && !smoothedRight.isEmpty {
+            let leftBottomX = smoothedLeft.last?.x ?? 0
+            let rightBottomX = smoothedRight.last?.x ?? 1
+            let bottomWidth = rightBottomX - leftBottomX
+            if bottomWidth < 0.22 || bottomWidth > 0.65 {
+                let leftDev = abs(leftBottomX - 0.50)
+                let rightDev = abs(rightBottomX - 0.50)
+                if leftDev > rightDev {
+                    smoothedLeft = []
+                    leftConf = 0
+                } else {
+                    smoothedRight = []
+                    rightConf = 0
+                }
+            }
+        }
+
         return (smoothedLeft, smoothedRight, leftConf, rightConf)
     }
     
@@ -1377,6 +1673,8 @@ extension LaneDetector {
         rightLaneConfidence = 0
         emaLeftLane = nil
         emaRightLane = nil
+        leftKalmanFilter?.reset()
+        rightKalmanFilter?.reset()
         framesSinceConfidentLeft = 0
         framesSinceConfidentRight = 0
         departureState = .none
@@ -1387,6 +1685,8 @@ extension LaneDetector {
     /// Immediately clears dynamic lane state and EMA so LaneCarpet snaps back to static fallback trapezoid.
     /// Called when stopping video replay to prevent stale dynamic lanes from persisting on live HUD.
     internal func resetDynamicLanes() {
+        leftKalmanFilter?.reset()
+        rightKalmanFilter?.reset()
         stateLock.lock()
         emaLeftLane = nil
         emaRightLane = nil
