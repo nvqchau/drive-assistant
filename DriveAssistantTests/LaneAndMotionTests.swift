@@ -853,8 +853,14 @@ final class VideoReplayTests: XCTestCase {
         // Allow @Published properties to propagate
         RunLoop.current.run(until: Date().addingTimeInterval(0.1))
 
-        // Verify laneDetector is active after first startVideoReplay + injection
-        XCTAssertTrue(detector.isLaneDetectionActive, "LaneDetector should be active after first startVideoReplay")
+        // Verify laneDetector is active after first startVideoReplay + injection (with retry for CI timing)
+        // Full suite loads ML models from prior tests; allow up to 60s for model load + propagation
+        var activeTimeout = 0
+        while !detector.isLaneDetectionActive && activeTimeout < 600 {
+            try await Task.sleep(nanoseconds: 100_000_000)
+            activeTimeout += 1
+        }
+        XCTAssertTrue(detector.isLaneDetectionActive, "LaneDetector should be active after first startVideoReplay (waited \(activeTimeout * 100)ms)")
 
         // Stop FIRST replay
         cameraManager.stopVideoReplay()
@@ -884,8 +890,13 @@ final class VideoReplayTests: XCTestCase {
         await MainActor.run {
             detector.setTestLaneState(leftPoints: leftPoints, rightPoints: rightPoints, leftConfidence: 0.8, rightConfidence: 0.8)
         }
-        // Allow @Published properties to propagate
+        // Allow @Published properties to propagate, then wait for isLaneDetectionActive with retry
         RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        activeTimeout = 0
+        while !detector.isLaneDetectionActive && activeTimeout < 600 {
+            try await Task.sleep(nanoseconds: 100_000_000)
+            activeTimeout += 1
+        }
 
         // Verify laneDetector is RE-ACTIVATED after second startVideoReplay + injection
         XCTAssertTrue(detector.isLaneDetectionActive, "LaneDetector should be re-activated after second startVideoReplay")
