@@ -75,10 +75,7 @@ final class LaneDetector: ObservableObject {
         /// Predict step: x = F*x, P = F*P*F^T + Q (F = I for constant velocity model on coefficients)
         func predict() {
             // State transition F = I (coefficients assumed constant between frames)
-            // P = P + Q
-            for i in 0..<9 {
-                P[i] += Q[i % 3 == i / 3 ? 0 : 0] // Only diagonal Q
-            }
+            // P = P + Q (Q is diagonal)
             P[0] += Q[0]
             P[4] += Q[1]
             P[8] += Q[2]
@@ -89,6 +86,15 @@ final class LaneDetector: ObservableObject {
         /// Kalman gain K = P * (P + R)^-1, state = state + K * (z - state), P = (I - K) * P
         func update(measured: [Double]) {
             guard measured.count == 3 else { return }
+
+            // First measurement after init/reset: lock state exactly, set P = R (diagonal)
+            if state[0] == 0 && state[1] == 0 && state[2] == 0 {
+                state = measured
+                P = [R[0], 0, 0, 0, R[1], 0, 0, 0, R[2]]
+                framesSinceUpdate = 0
+                return
+            }
+
             // Innovation: y = z - x
             var innovation = [measured[0] - state[0], measured[1] - state[1], measured[2] - state[2]]
             // Innovation covariance: S = P + R

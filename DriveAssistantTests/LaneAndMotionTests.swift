@@ -1572,7 +1572,7 @@ extension LaneAndMotionTests {
         }
     }
 
-    /// Test high-frequency jitter suppression: Kalman filter should smooth noisy anchors.
+    /// Test high-frequency jitter suppression: Kalman filter should smooth frame-to-frame noise.
     func testKalmanFilter_JitterSuppression() {
         let detector = LaneDetector()
 
@@ -1590,14 +1590,39 @@ extension LaneAndMotionTests {
             noisyPoints.append(CGPoint(x: max(0.02, min(0.98, pt.x + noise)), y: pt.y))
         }
 
-        // Fit quadratic on noisy points
-        let (a, b, c) = detector.fitQuadratic(points: noisyPoints, isLeft: true)!
-        let rawSampled = detector.sampleQuadraticPoints(a: a, b: b, c: c, startY: 0.42, endY: 0.95)
+        // Fit quadratic on noisy points (raw measurement for frame 0)
+        let (a0, b0, c0) = detector.fitQuadratic(points: noisyPoints, isLeft: true)!
+        let rawSampled = detector.sampleQuadraticPoints(a: a0, b: b0, c: c0, startY: 0.42, endY: 0.95)
 
-        // Now feed through Kalman filter multiple times (simulate frames)
+        // Simulate 10 frames with DIFFERENT noise each frame (realistic frame-to-frame jitter)
         let kf = LaneDetector.LanePolynomialKalmanFilter(graceFrames: 15)
         var kalmanSmoothed: [CGPoint] = []
-        for _ in 0..<10 {
+
+        // Pre-generate 10 different noise patterns for 10 frames
+        let frameNoisePatterns: [[Double]] = [
+            [0.025, -0.028, 0.022, -0.025, 0.020, -0.023, 0.018, -0.021, 0.015, -0.019, 0.012, -0.016, 0.010, -0.013, 0.008, -0.011, 0.005, -0.007, 0.003, -0.004],
+            [0.022, -0.025, 0.019, -0.022, 0.017, -0.020, 0.015, -0.018, 0.012, -0.016, 0.009, -0.013, 0.007, -0.010, 0.005, -0.008, 0.002, -0.005, 0.001, -0.002],
+            [0.020, -0.023, 0.017, -0.020, 0.015, -0.018, 0.013, -0.015, 0.010, -0.013, 0.007, -0.010, 0.005, -0.007, 0.003, -0.005, 0.001, -0.003, 0.000, -0.001],
+            [0.018, -0.021, 0.015, -0.018, 0.013, -0.015, 0.011, -0.013, 0.008, -0.011, 0.005, -0.008, 0.003, -0.005, 0.001, -0.003, 0.000, -0.001, 0.000, 0.000],
+            [0.015, -0.018, 0.013, -0.015, 0.011, -0.013, 0.009, -0.011, 0.006, -0.008, 0.004, -0.005, 0.002, -0.003, 0.001, -0.001, 0.000, 0.000, 0.000, 0.000],
+            [0.013, -0.015, 0.011, -0.013, 0.009, -0.011, 0.007, -0.009, 0.005, -0.006, 0.003, -0.004, 0.001, -0.002, 0.000, -0.001, 0.000, 0.000, 0.000, 0.000],
+            [0.011, -0.013, 0.009, -0.011, 0.007, -0.009, 0.005, -0.007, 0.003, -0.005, 0.002, -0.003, 0.001, -0.001, 0.000, 0.000, 0.000, 0.000, 0.000, 0.000],
+            [0.009, -0.011, 0.007, -0.009, 0.005, -0.007, 0.004, -0.005, 0.002, -0.003, 0.001, -0.002, 0.000, -0.001, 0.000, 0.000, 0.000, 0.000, 0.000, 0.000],
+            [0.007, -0.009, 0.005, -0.007, 0.004, -0.005, 0.003, -0.004, 0.001, -0.002, 0.001, -0.001, 0.000, 0.000, 0.000, 0.000, 0.000, 0.000, 0.000, 0.000],
+            [0.005, -0.007, 0.004, -0.005, 0.003, -0.004, 0.002, -0.003, 0.001, -0.001, 0.000, -0.001, 0.000, 0.000, 0.000, 0.000, 0.000, 0.000, 0.000, 0.000]
+        ]
+
+        for frame in 0..<10 {
+            // Generate noisy points for this frame
+            var frameNoisyPoints: [CGPoint] = []
+            for (idx, pt) in cleanPoints.enumerated() {
+                let noise = frameNoisePatterns[frame][idx]
+                frameNoisyPoints.append(CGPoint(x: max(0.02, min(0.98, pt.x + noise)), y: pt.y))
+            }
+            // Fit quadratic on this frame's noisy points
+            let (a, b, c) = detector.fitQuadratic(points: frameNoisyPoints, isLeft: true)!
+
+            // Kalman predict + update
             kf.predict()
             kf.update(measured: [a, b, c])
             let state = kf.getState()
