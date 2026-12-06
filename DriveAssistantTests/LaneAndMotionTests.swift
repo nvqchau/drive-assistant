@@ -1769,9 +1769,10 @@ extension LaneAndMotionTests {
     func testKalmanFilter_ResetOnStop() {
         let detector = LaneDetector()
 
-        // Initialize Kalman filters by processing some frames
-        let leftPoints = detector.sampleQuadraticPoints(a: -0.3, b: 0.8, c: 0.15, startY: 0.42, endY: 0.95)
-        let rightPoints = detector.sampleQuadraticPoints(a: 0.3, b: -0.8, c: 0.85, startY: 0.42, endY: 0.95)
+        // Initialize Kalman filters with VALID perspective coefficients:
+        // left: chord slope -0.211 in [-2.2, -0.08], right: chord slope +0.211 in [0.08, 2.2]
+        let leftPoints = detector.sampleQuadraticPoints(a: -0.3, b: 0.2, c: 0.5, startY: 0.42, endY: 0.95)
+        let rightPoints = detector.sampleQuadraticPoints(a: 0.3, b: -0.2, c: 0.5, startY: 0.42, endY: 0.95)
 
         // Simulate a few frames to initialize filters
         for _ in 0..<5 {
@@ -1798,9 +1799,10 @@ extension LaneAndMotionTests {
     func testKalmanFilter_ResetOnResetDynamicLanes() {
         let detector = LaneDetector()
 
-        // Initialize Kalman filters
-        let leftPoints = detector.sampleQuadraticPoints(a: -0.3, b: 0.8, c: 0.15, startY: 0.42, endY: 0.95)
-        let rightPoints = detector.sampleQuadraticPoints(a: 0.3, b: -0.8, c: 0.85, startY: 0.42, endY: 0.95)
+        // Initialize Kalman filters with VALID perspective coefficients:
+        // left: chord slope -0.211 in [-2.2, -0.08], right: chord slope +0.211 in [0.08, 2.2]
+        let leftPoints = detector.sampleQuadraticPoints(a: -0.3, b: 0.2, c: 0.5, startY: 0.42, endY: 0.95)
+        let rightPoints = detector.sampleQuadraticPoints(a: 0.3, b: -0.2, c: 0.5, startY: 0.42, endY: 0.95)
         for _ in 0..<5 {
             let _ = detector.applyKalmanSmoothing(leftFit: leftPoints, rightFit: rightPoints)
         }
