@@ -758,7 +758,7 @@ private struct RuleWeatherPill: View {
             Divider().frame(height: 28).overlay(Color.white.opacity(nightDim ? 0.27 : 0.35))
 
             // LDWS indicator
-            if model.enableLaneDetection && (model.laneDetector.isLaneDetectionActive || model.laneDetector.isSpeedGated) {
+            if model.enableLaneDetection {
                 VStack(spacing: 1) {
                     Image(systemName: "road.lanes")
                         .font(.system(size: 13, weight: .semibold))
@@ -810,7 +810,7 @@ private struct RuleWeatherPill: View {
     }
 
     private var ldwsStatusColor: Color {
-        if model.laneDetector.isSpeedGated {
+        if model.laneDetector.isSpeedGated || !model.laneDetector.isLaneDetectionActive {
             return .gray
         }
         switch model.laneDetector.departureState {
