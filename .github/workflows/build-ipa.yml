@@ -64,3 +64,39 @@ jobs:
           name: DriveAssistant-Release-IPA
           path: DriveAssistant-Release.ipa
           retention-days: 7
+
+      - name: Update Coverage Badge JSON
+        run: |
+          COV=$(xcrun xccov view --report --only-targets --json build/TestResults.xcresult | python3 -c "
+          import sys, json
+          data = json.load(sys.stdin)
+          targets = data if isinstance(data, list) else data.get('targets', [])
+          app = next((t for t in targets if t['name'] == 'DriveAssistant.app'), targets[0])
+          print(round(app['lineCoverage'] * 100, 1))
+          ")
+
+          COLOR="red"
+          if (( $(echo "$COV >= 80" | bc -l) )); then COLOR="brightgreen"
+          elif (( $(echo "$COV >= 60" | bc -l) )); then COLOR="yellow"
+          fi
+
+          mkdir -p /tmp/badge-repo
+          cd /tmp/badge-repo
+          git init
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@https://github.com"
+          git remote add origin "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@https://github.com{{ github.repository }}.git"
+          git checkout -b badges
+
+          cat <<EOF > coverage.json
+          {
+            "schemaVersion": 1,
+            "label": "Coverage",
+            "message": "${COV}%",
+            "color": "${COLOR}"
+          }
+          EOF
+
+          git add coverage.json
+          git commit -m "chore: update coverage badge to ${COV}%"
+          git push origin badges --force
