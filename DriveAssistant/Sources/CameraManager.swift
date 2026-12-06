@@ -401,6 +401,9 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         DispatchQueue.main.async {
             self.isReplayingVideo = true
             NotificationCenter.default.post(name: .init("CameraReplayStateChanged"), object: self)
+            // Re-initialize LaneDetector with clean Kalman filters and active state for this replay session
+            self.laneDetector?.resetDynamicLanes()
+            self.laneDetector?.start()
         }
         self.logger.info("Video replay started at 15 FPS")
         Task { await diagnostics?.record(type: "video_replay_started", details: "filename=\(url.lastPathComponent)") }

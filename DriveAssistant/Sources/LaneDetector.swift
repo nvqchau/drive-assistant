@@ -62,6 +62,8 @@ final class LaneDetector: ObservableObject {
         // Grace frames counter for coasting during dropouts
         private var framesSinceUpdate = 0
         private let graceFrames: Int
+        // Explicit measurement received flag (replaces fragile zero-state check)
+        private var hasMeasurement = false
         private let logger = Logger(subsystem: "vn.ai.driveassistant", category: "LanePolynomialKalmanFilter")
 
         init(processNoise: [Double] = [0.001, 0.001, 0.001], measurementNoise: [Double] = [0.01, 0.01, 0.01], graceFrames: Int = 15) {
@@ -88,9 +90,10 @@ final class LaneDetector: ObservableObject {
             guard measured.count == 3 else { return }
 
             // First measurement after init/reset: lock state exactly, set P = R (diagonal)
-            if state[0] == 0 && state[1] == 0 && state[2] == 0 {
+            if !hasMeasurement {
                 state = measured
                 P = [R[0], 0, 0, 0, R[1], 0, 0, 0, R[2]]
+                hasMeasurement = true
                 framesSinceUpdate = 0
                 return
             }
@@ -139,11 +142,12 @@ final class LaneDetector: ObservableObject {
             state = [0, 0, 0]
             P = [100, 0, 0, 0, 100, 0, 0, 0, 100]
             framesSinceUpdate = graceFrames
+            hasMeasurement = false
         }
 
         /// Check if filter has been initialized with measurements
         func isInitialized() -> Bool {
-            return framesSinceUpdate < graceFrames || state[0] != 0 || state[1] != 0 || state[2] != 0
+            return hasMeasurement
         }
     }
 

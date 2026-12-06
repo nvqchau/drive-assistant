@@ -812,6 +812,92 @@ final class VideoReplayTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: tempURL.path), "Temporary file should be cleaned up")
     }
 
+    func testSecondVideoReplay_ReEnablesLaneDetectorAfterStop() async throws {
+        // Generate first synthetic video
+        let tempURL1 = FileManager.default.temporaryDirectory.appendingPathComponent("test_replay_1_\(UUID().uuidString).mp4")
+        try await createSyntheticMP4(at: tempURL1, size: CGSize(width: 640, height: 360), duration: 0.5)
+
+        // Inject LaneDetector into CameraManager
+        let detector = LaneDetector()
+        cameraManager.laneDetector = detector
+
+        // Start FIRST replay
+        cameraManager.startVideoReplay(url: tempURL1)
+
+        // Wait for isReplayingVideo to become true
+        var timeout = 0
+        while !cameraManager.isReplayingVideo && timeout < 50 {
+            try await Task.sleep(nanoseconds: 100_000_000)
+            timeout += 1
+        }
+        XCTAssertTrue(cameraManager.isReplayingVideo, "Should be replaying after first startVideoReplay")
+
+        // Inject synthetic lane points to activate laneDetector (synthetic video has no lane markings)
+        let leftPoints = [
+            CGPoint(x: 0.45, y: 0.38),
+            CGPoint(x: 0.42, y: 0.55),
+            CGPoint(x: 0.40, y: 0.70),
+            CGPoint(x: 0.38, y: 0.80),
+            CGPoint(x: 0.36, y: 0.95)
+        ]
+        let rightPoints = [
+            CGPoint(x: 0.59, y: 0.38),
+            CGPoint(x: 0.62, y: 0.55),
+            CGPoint(x: 0.64, y: 0.70),
+            CGPoint(x: 0.66, y: 0.80),
+            CGPoint(x: 0.68, y: 0.95)
+        ]
+        await MainActor.run {
+            detector.setTestLaneState(leftPoints: leftPoints, rightPoints: rightPoints, leftConfidence: 0.8, rightConfidence: 0.8)
+        }
+        // Allow @Published properties to propagate
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+
+        // Verify laneDetector is active after first startVideoReplay + injection
+        XCTAssertTrue(detector.isLaneDetectionActive, "LaneDetector should be active after first startVideoReplay")
+
+        // Stop FIRST replay
+        cameraManager.stopVideoReplay()
+        await waitForMainQueue()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+
+        // Verify replay stopped and laneDetector reset
+        XCTAssertFalse(cameraManager.isReplayingVideo, "Should not be replaying after stopVideoReplay")
+        XCTAssertFalse(detector.isLaneDetectionActive, "LaneDetector should be inactive after stopVideoReplay")
+
+        // Generate SECOND synthetic video
+        let tempURL2 = FileManager.default.temporaryDirectory.appendingPathComponent("test_replay_2_\(UUID().uuidString).mp4")
+        try await createSyntheticMP4(at: tempURL2, size: CGSize(width: 640, height: 360), duration: 0.5)
+
+        // Start SECOND replay
+        cameraManager.startVideoReplay(url: tempURL2)
+
+        // Wait for isReplayingVideo to become true
+        timeout = 0
+        while !cameraManager.isReplayingVideo && timeout < 50 {
+            try await Task.sleep(nanoseconds: 100_000_000)
+            timeout += 1
+        }
+        XCTAssertTrue(cameraManager.isReplayingVideo, "Should be replaying after second startVideoReplay")
+
+        // Inject synthetic lane points again for second replay
+        await MainActor.run {
+            detector.setTestLaneState(leftPoints: leftPoints, rightPoints: rightPoints, leftConfidence: 0.8, rightConfidence: 0.8)
+        }
+        // Allow @Published properties to propagate
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+
+        // Verify laneDetector is RE-ACTIVATED after second startVideoReplay + injection
+        XCTAssertTrue(detector.isLaneDetectionActive, "LaneDetector should be re-activated after second startVideoReplay")
+
+        // Cleanup
+        cameraManager.stopVideoReplay()
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: tempURL1.path), "First temp file should be cleaned up")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: tempURL2.path), "Second temp file should be cleaned up")
+    }
+
     func testCameraPreview_DisplaysVisiblePlayerLayerDuringReplay() async throws {
         // Generate synthetic 0.5s 640x360 H.264 MP4
         let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("test_replay_\(UUID().uuidString).mp4")
