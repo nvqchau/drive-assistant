@@ -18,6 +18,17 @@ final class ByteTrackerTests: XCTestCase {
         super.tearDown()
     }
 
+    /// Async wait for a condition without blocking main thread
+    private func waitForCondition(timeout: TimeInterval, condition: @escaping () -> Bool) async throws {
+        let startTime = CFAbsoluteTimeGetCurrent()
+        while CFAbsoluteTimeGetCurrent() - startTime < timeout {
+            if condition() { return }
+            await Task.yield()
+            try await Task.sleep(nanoseconds: 10_000_000) // 10ms
+        }
+        throw XCTestError(.timeoutWhileWaiting)
+    }
+
     // MARK: - Test 1: Preserves TrackID Through Low Confidence Dip
 
     func testByteTracker_PreservesTrackIDThroughLowConfidenceDip() {
@@ -108,7 +119,9 @@ final class ByteTrackerTests: XCTestCase {
 
         // First, set up a baseline distance history (trackID = 1)
         model.camera.setLeadVehicleTrackIDForTest(1)
-        try await Task.sleep(nanoseconds: 10_000_000) // yield to main run loop for Combine
+        try await waitForCondition(timeout: 2.0) {
+            model.distanceHistory.isEmpty && model.closingSpeedMPS == 0 && model.timeToCollision == nil
+        }
 
         model.distance = 30.0
         model.updateDistanceHistory(distance: 30.0)
@@ -126,7 +139,9 @@ final class ByteTrackerTests: XCTestCase {
 
         // Simulate trackID switch to 2 via real Combine publisher
         model.camera.setLeadVehicleTrackIDForTest(2)
-        try await Task.sleep(nanoseconds: 10_000_000) // yield to main run loop for Combine
+        try await waitForCondition(timeout: 2.0) {
+            model.distanceHistory.isEmpty && model.closingSpeedMPS == 0 && model.timeToCollision == nil
+        }
 
         // Real Combine subscriber should have automatically cleared distanceHistory,
         // reset closingSpeedMPS == 0, and set timeToCollision == nil
