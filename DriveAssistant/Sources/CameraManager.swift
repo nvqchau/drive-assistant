@@ -470,7 +470,16 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
               let playerItem = replayPlayerItem,
               playerItem.status == .readyToPlay else { return }
 
-        let itemTime = videoOutput.itemTime(forHostTime: CACurrentMediaTime())
+        // Prefer host time for sync, but fall back to playerItem.currentTime() if no new buffer
+        // (software H.264 decode on headless CI can lag hostTime behind player time)
+        let hostItemTime = videoOutput.itemTime(forHostTime: CACurrentMediaTime())
+        var itemTime = hostItemTime
+        if !videoOutput.hasNewPixelBuffer(forItemTime: hostItemTime) {
+            let playerItemTime = playerItem.currentTime()
+            if videoOutput.hasNewPixelBuffer(forItemTime: playerItemTime) {
+                itemTime = playerItemTime
+            }
+        }
         guard videoOutput.hasNewPixelBuffer(forItemTime: itemTime),
               let pixelBuffer = videoOutput.copyPixelBuffer(forItemTime: itemTime, itemTimeForDisplay: nil) else { return }
 

@@ -795,8 +795,9 @@ final class VideoReplayTests: XCTestCase {
         try await Task.sleep(nanoseconds: 800_000_000)
 
         // Assert frame size - wait for it to be set if needed
+        // Increased to 50 (5.0s) for software H.264 decode on headless CI
         var frameTimeout = 0
-        while cameraManager.cameraFrameSize != CGSize(width: 640, height: 360) && frameTimeout < 20 {
+        while cameraManager.cameraFrameSize != CGSize(width: 640, height: 360) && frameTimeout < 50 {
             try await Task.sleep(nanoseconds: 100_000_000)
             frameTimeout += 1
         }
