@@ -488,8 +488,18 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         frameLock.unlock()
 
         let thermal = thermalStateForInference()
-        if thermal != .serious && thermal != .critical {
-            laneDetector?.processFrame(pixelBuffer: pixelBuffer, speedKMPH: currentSpeedKMPH)
+        // LaneDetector: run at full rate on nominal/fair, every 4th frame (~3.7 FPS) on serious, pause only on critical
+        if thermal != .critical {
+            let runLaneDetector: Bool
+            switch thermal {
+            case .serious:
+                runLaneDetector = (frameCount % 4 == 0)  // ~3.7 FPS at 15 FPS capture
+            default:
+                runLaneDetector = true
+            }
+            if runLaneDetector {
+                laneDetector?.processFrame(pixelBuffer: pixelBuffer, speedKMPH: currentSpeedKMPH)
+            }
         }
 
         autoreleasepool {
@@ -577,10 +587,19 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
             sampleCameraBrightness(sampleBuffer: sampleBuffer)
         }
 
-        // Feed frame to lane detector (runs on its own queue) - every 2nd frame, skip on serious/critical thermal
+        // Feed frame to lane detector: full rate on nominal/fair, every 4th frame (~3.7 FPS) on serious, pause only on critical
         let thermal = thermalStateForInference()
-        if inferenceCount % 2 == 0 && thermal != .serious && thermal != .critical {
-            laneDetector?.processFrame(pixelBuffer: pixelBuffer, speedKMPH: currentSpeedKMPH)
+        if thermal != .critical {
+            let runLaneDetector: Bool
+            switch thermal {
+            case .serious:
+                runLaneDetector = (inferenceCount % 4 == 0)  // ~3.7 FPS at ~15 FPS inference
+            default:
+                runLaneDetector = (inferenceCount % 2 == 0)  // every 2nd frame on nominal/fair
+            }
+            if runLaneDetector {
+                laneDetector?.processFrame(pixelBuffer: pixelBuffer, speedKMPH: currentSpeedKMPH)
+            }
         }
 
         autoreleasepool {
@@ -881,11 +900,12 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
             return true
         }
 
-        // Ego-vehicle hood exclusion: discard wide detections touching bottom of frame
+        // Ego-vehicle hood exclusion: discard very wide detections touching very bottom of frame
+        // Tightened from 0.88/0.55 to 0.96/0.80 to keep close SUVs directly ahead
         let hoodFiltered = horizonFiltered.filter { observation in
             let box = observation.0
             let boxBottomYFromTop = 1.0 - box.minY
-            return !(boxBottomYFromTop >= 0.88 && box.width > 0.55)
+            return !(boxBottomYFromTop >= 0.96 && box.width > 0.80)
         }
 
         // Run ByteTracker on hood-filtered detections (preserves track IDs through low-conf dips)
@@ -912,11 +932,23 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         }
 
         // Lock lead vehicle by trackID: prefer current leadVehicleTrackID if still inROI,
-        // otherwise pick closest vehicle inROI
+        // BUT allow a significantly closer vehicle (closestBottom > currentTrackBottom + 0.06)
+        // to preempt a distant locked track (prevents locking through a close car onto a distant car)
         let selectedTrack: TrackedVehicle?
         if let currentLeadID = leadVehicleTrackID,
            let currentTrack = inROITracks.first(where: { $0.trackID == currentLeadID }) {
-            selectedTrack = currentTrack
+            // Check if any other inROI track is significantly closer
+            let currentBottom = 1.0 - currentTrack.boundingBox.minY
+            let closerTrack = inROITracks.first { track in
+                guard track.trackID != currentLeadID else { return false }
+                let trackBottom = 1.0 - track.boundingBox.minY
+                return trackBottom > currentBottom + 0.06
+            }
+            if let closerTrack = closerTrack {
+                selectedTrack = closerTrack  // Preempt distant lock with closer vehicle
+            } else {
+                selectedTrack = currentTrack
+            }
         } else if let closest = inROITracks.max(by: { a, b in
             // Closest = largest box bottom (lowest in frame = nearest)
             let aBottom = 1.0 - a.boundingBox.minY
@@ -1147,6 +1179,10 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
     }
     
     private static func hasSufficientBottomEdgeOverlap(box: CGRect, laneCenterOffsetX: Double, bottomYFromTop: CGFloat) -> Bool {
+        hasSufficientBottomEdgeOverlapWithThreshold(box: box, laneCenterOffsetX: laneCenterOffsetX, bottomYFromTop: bottomYFromTop, threshold: 0.40)
+    }
+
+    private static func hasSufficientBottomEdgeOverlapWithThreshold(box: CGRect, laneCenterOffsetX: Double, bottomYFromTop: CGFloat, threshold: CGFloat) -> Bool {
         let topY: CGFloat = 0.38
         let bottomY: CGFloat = 0.95
         let topWidth: CGFloat = 0.14   // tightened for ego-lane centering
@@ -1173,7 +1209,7 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         let overlapRight = min(boxRight, trapRight)
         let overlapWidth = max(0, overlapRight - overlapLeft)
 
-        return overlapWidth / boxWidth >= 0.40
+        return overlapWidth / boxWidth >= threshold
     }
 
     // MARK: - Vehicle Lane Filtering (Internal for Testing)
@@ -1209,7 +1245,7 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
                 let leftEdge = laneEdges.left
                 let rightEdge = laneEdges.right
 
-                // Check if box center is within lane edges OR 40% bottom edge overlap
+                // Check if box center is within lane edges OR bottom edge overlap
                 let centerInside = box.midX >= leftEdge && box.midX <= rightEdge
                 let boxLeft = box.minX
                 let boxRight = box.maxX
@@ -1219,9 +1255,12 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
                     let overlapRight = min(boxRight, rightEdge)
                     let overlapWidth = max(0, overlapRight - overlapLeft)
                     let edgeOverlap = overlapWidth / boxWidth >= 0.40
-                    // Strict left-edge: if vehicle is left of lane center, require centerInside (no edgeOverlap)
+                    // Left-edge rule: for multi-track vehicles (car/truck/bus) allow edgeOverlap >= 0.35
+                    // For motorcycles/motorbikes keep strict centerInside to prevent oncoming false positives
+                    let isMultiTrack = candidate.2 == "car" || candidate.2 == "truck" || candidate.2 == "bus"
+                    let leftEdgeOverlap = overlapWidth / boxWidth >= 0.35
                     if isLeftOfLaneCenter {
-                        isInLane = centerInside
+                        isInLane = isMultiTrack ? (centerInside || leftEdgeOverlap) : centerInside
                     } else {
                         isInLane = centerInside || edgeOverlap
                     }
@@ -1232,9 +1271,12 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
                                                                       laneCenterOffsetX: laneOffset,
                                                                       truncateTopY: nil)
                 let bottomEdgeOverlap = Self.hasSufficientBottomEdgeOverlap(box: box, laneCenterOffsetX: laneOffset, bottomYFromTop: bottomYFromTop)
-                // Strict left-edge: if vehicle is left of lane center, require bottomCenterInside (no edgeOverlap)
+                // Left-edge rule: for multi-track vehicles (car/truck/bus) allow edgeOverlap >= 0.35
+                // For motorcycles/motorbikes keep strict bottomCenterInside
+                let isMultiTrack = candidate.2 == "car" || candidate.2 == "truck" || candidate.2 == "bus"
+                let leftEdgeOverlap = Self.hasSufficientBottomEdgeOverlapWithThreshold(box: box, laneCenterOffsetX: laneOffset, bottomYFromTop: bottomYFromTop, threshold: 0.35)
                 if isLeftOfLaneCenter {
-                    isInLane = bottomCenterInside
+                    isInLane = isMultiTrack ? (bottomCenterInside || leftEdgeOverlap) : bottomCenterInside
                 } else {
                     isInLane = bottomCenterInside || bottomEdgeOverlap
                 }

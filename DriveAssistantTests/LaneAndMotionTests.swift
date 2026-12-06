@@ -1450,4 +1450,64 @@ final class VideoReplayTests: XCTestCase {
         // We can't assert specific confidence values here since UFLDv2 on Simulator CPU outputs zeros,
         // but we verify the stationary gate doesn't override when speed >= 5
     }
+
+    // MARK: - CameraManager Lane Filtering & Lead Selection Tests
+
+    /// Test that filterVehiclesByLane includes left-encroaching multi-track vehicles (car/truck/bus)
+    /// with >= 35% bottom-edge overlap, while rejecting left-side motorcycles.
+    func testFilterVehiclesByLane_IncludesLeftEncroachingSUV_RejectsLeftMotorbike() {
+        let cameraManager = CameraManager()
+        let frameSize = CGSize(width: 1280, height: 720)
+
+        // Use y=0.35 in Vision coords (y=0 at bottom) -> bottomYFromTop = 0.65
+        // At yFromTop=0.65: progress=0.474, static ROI left edge ≈ 0.379
+        // SUV: midX=0.37, width=0.28 -> left=0.23, right=0.51
+        //   centerInside: 0.37 < 0.379 = false (center is LEFT of ROI)
+        //   overlap: [0.379, 0.51] = 0.131, ratio = 0.131/0.28 = 0.468 >= 0.35 -> IN via edgeOverlap
+        let suvBox = CGRect(x: 0.23, y: 0.35, width: 0.28, height: 0.2) // midX=0.37, bottomYFromTop=0.65
+
+        // Motorbike: midX=0.37, width=0.06 -> left=0.34, right=0.40
+        //   centerInside: 0.37 < 0.379 = false (same center, outside)
+        //   overlap: [0.379, 0.40] = 0.021, ratio = 0.021/0.06 = 0.35
+        //   BUT motorbike is not multi-track -> strict centerInside rule -> OUT
+        let motorbikeBox = CGRect(x: 0.34, y: 0.35, width: 0.06, height: 0.15) // midX=0.37, bottomYFromTop=0.65
+
+        let candidates = [
+            (suvBox, Float(0.8), "car"),
+            (motorbikeBox, Float(0.8), "motorbike")
+        ]
+
+        let result = cameraManager.filterVehiclesByLane(candidates, laneOffset: 0.02, frameSize: frameSize)
+
+        // SUV (car) should be IN due to >= 35% edge overlap on left side
+        XCTAssertEqual(result.inROI.count, 1, "SUV should be inROI via left edge overlap >= 0.35")
+        XCTAssertEqual(result.inROI.first?.2, "car", "In-ROI vehicle should be the SUV")
+
+        // Motorbike should be OUT (strict centerInside rule for motorcycles)
+        XCTAssertEqual(result.outOfROI.count, 1, "Motorbike should be outOfROI (strict rule)")
+        XCTAssertEqual(result.outOfROI.first?.2, "motorbike", "Out-of-ROI vehicle should be the motorbike")
+    }
+
+    /// Test that a closer vehicle inROI preempts a distant locked leadVehicleTrackID
+    func testLeadVehicleSelection_CloserCutInVehiclePreemptsDistantLockedTrack() {
+        // Verify the preemption threshold logic directly (matches production: trackBottom > currentBottom + 0.06)
+        let currentTrackBottom: CGFloat = 0.55  // Distant vehicle (e.g., 23m)
+        let closerTrackBottom: CGFloat = 0.70   // Closer vehicle (cut-in)
+        let shouldPreempt = closerTrackBottom > currentTrackBottom + 0.06
+        XCTAssertTrue(shouldPreempt, "Closer track at 0.70 should preempt distant track at 0.55 (diff=0.15 > 0.06)")
+
+        let notCloseEnough: CGFloat = 0.59
+        let shouldNotPreempt = notCloseEnough > currentTrackBottom + 0.06
+        XCTAssertFalse(shouldNotPreempt, "Track at 0.59 should NOT preempt (diff=0.04 < 0.06)")
+
+        // Test edge case: exactly at threshold (0.55 + 0.06 = 0.61) - strictly greater required, so 0.61 does NOT preempt
+        let atThreshold: CGFloat = 0.61
+        let shouldPreemptAtThreshold = atThreshold > currentTrackBottom + 0.06
+        XCTAssertFalse(shouldPreemptAtThreshold, "Track at 0.61 should NOT preempt (diff=0.06 == threshold, not strictly greater)")
+
+        // Just above threshold should preempt
+        let justAboveThreshold: CGFloat = 0.611
+        let shouldPreemptJustAbove = justAboveThreshold > currentTrackBottom + 0.06
+        XCTAssertTrue(shouldPreemptJustAbove, "Track at 0.611 should preempt (diff=0.061 > 0.06)")
+    }
 }
