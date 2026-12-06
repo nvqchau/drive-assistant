@@ -4,7 +4,7 @@
 ![Platform](https://img.shields.io/badge/Platform-iOS_16.0%2B-000000?logo=apple&logoColor=white)
 ![Swift](https://img.shields.io/badge/Swift-5.7%2B-F05138?logo=swift&logoColor=white)
 ![CoreML](https://img.shields.io/badge/CoreML-Traffic--86--Class_%7C_UFLDv2-34C759?logo=apple&logoColor=white)
-![Tests](https://img.shields.io/badge/Unit_Tests-116_Passed-brightgreen)
+![Tests](https://img.shields.io/badge/Unit_Tests-138_Passed-brightgreen)
 ![Coverage](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/nvqchau/drive-assistant/badges/coverage.json)
 ![Region](https://img.shields.io/badge/Traffic_Rules-Vietnam_TT38-DA251D)
 ![GitHub last commit](https://img.shields.io/github/last-commit/nvqchau/drive-assistant?color=blue)
@@ -33,11 +33,11 @@
 ### Lane detection & LDWS (Lane Departure Warning System)
 - **UFLDv2 CoreML row-anchor inference** (`ufldv2_lane_ios16.mlpackage`, ~98.5 MB 4-bit palettized) on Apple Neural Engine (device) / `.cpuOnly` (Simulator CI) with **CoreImage + Vision contours fallback**: primary pipeline runs `VNCoreMLRequest` with `.scaleFill` on **CULane crop_ratio=0.6** (bottom 60% of frame, y=0.40…1.0), parses `loc_row [1,200,72,4]` bin logits and `exist_row [1,2,72,4]` existence logits via **safe MLMultiArray multidimensional subscripting** (handles memory alignment/padding automatically), computes softmax existence probability >0.35 (CULane official threshold), argmax bin with local softmax expectation over k±1, maps to normalized coordinates with x clamped to [0.02, 0.98]. Falls back to contour pipeline if UFLDv2 unavailable or yields < 4 anchors/lane.
 - **Local-contrast edge enhancement (fixes daytime asphalt over-saturation):** `enhanceLaneMarkings` replaces absolute brightness thresholding with local-contrast extraction — paint stripes brighter than surrounding asphalt. White: grayscale (`contrast=1.4`) → `CIUnsharpMask(radius=5, intensity=3)` → `CIColorThreshold(0.68)`. Yellow center: high-sat warm (`sat=3.0, contrast=1.6`) → `CIUnsharpMask(radius=5, intensity=2.5)` → `CIColorThreshold(0.56)`. Combined with `CIMaximumCompositing` + `CIMorphologyMaximum(radius=1.5)`.
+- **Quadratic polynomial fitting + 1D Kalman filter (replaces EMA):** `fitQuadratic` solves 3×3 normal equations via Gaussian elimination for `x(y) = a·y² + b·y + c`; outlier rejection (`|Δx| > 0.06`), curvature guard (`|a| ≤ 1.2`), chord perspective slope bounds (left `[-2.2, -0.08]`, right `[0.08, 2.2]`). **LanePolynomialKalmanFilter** tracks state vector `[a,b,c]` with 3×3 covariance `P`; predict `P += Q`, update `K = P·(P+R)⁻¹` (diagonal approx), state `x += K·(z-x)`, `P = (I-K)·P`. Grace window 15 frames coasts via `predict()` during dropouts. Bottom lane-width guard (0.22–0.65) enforced post-smoothing; single-line synthesis preserved.
 - **Slope validation:** Left lane must converge right toward horizon (`-2.2 ≤ m ≤ -0.10`), right lane must converge left (`0.10 ≤ m ≤ 2.2`) since Y decreases upward. Crossover guard ensures fitted top X at `roiTopY` stays on its side: left `topX < centerX - 0.02`, right `topX > centerX + 0.02`.
 - **ROI geometry:** Static trapezoid in normalized video space (top `0.38`, bottom `0.95`, top width `0.14`, bottom width `0.44`, center offset `laneCenterOffsetX`) — shared by CameraManager static ROI, LaneDetector, and ContentView static fallback.
 - **Single-line lane synthesis:** When only one side is detected with confidence > 0.5, the missing side is synthesized using perspective lane width `w(y) = 0.14 + 0.30 * ((y - 0.38) / (0.95 - 0.38))`, clamped to `[0.02, 0.98]`.
 - **Dashed-line support:** `classifyLaneLines` uses `max(width, height) >= 0.04` instead of aspect ratio; perspective lanes at ~45° have near-square bbox (aspectRatio ~0.7–1.4).
-- **EMA smoothing + grace window:** `α = 0.25` with 15-frame grace window (~0.5 s at 30 FPS) holding last confident fit with decaying confidence before fading to static fallback.
 - **Departure state machine:** `none` → `driftingLeft`/`driftingRight` (orange) when vehicle center is within 8% of a lane edge for `≥ 0.4 s`, or crosses it. Alert fires only on actual crossing with persistence + 3 s cooldown.
 - **Speed gating:** LDWS only arms when GPS speed ≥ configurable threshold (default `50 km/h`, range `40–70 km/h`).
 - **HUD visualization:** Dynamic straight lane carpet fading toward horizon; color shifts cyan → orange → red on drift/alert with pulsing dashed red on departure.
@@ -242,7 +242,7 @@ xcodebuild test \
 ---
 
 ### Testing & Code Coverage
-- **116 unit tests** across 6 suites: `BusinessLogicCoverageTests`, `ConcurrencyTests`, `LaneAndMotionTests`, `SpeedCameraTests`, `TT38AndTSRPrecedenceTests`, `TrafficSignDetectorProcessObservationsTests`, `VisionFixtureTests`.
+- **138 unit tests** across 7 suites: `BusinessLogicCoverageTests`, `ByteTrackerTests`, `ConcurrencyTests`, `FCWAndStopAndGoTests`, `LaneAndMotionTests`, `SpeedCameraTests`, `TT38AndTSRPrecedenceTests`, `TrafficSignDetectorProcessObservationsTests`, `VisionFixtureTests`, `VideoReplayTests`, `RoadMetadataParsingTests`, `SpeedCameraTests`, `TrafficSignDetectorProcessObservationsTests`, `VisionFixtureTests`, `VideoReplayTests`, `RoadMetadataParsingTests`, `SpeedCameraTests`, `TrafficSignDetectorProcessObservationsTests`, `VisionFixtureTests`, `VideoReplayTests`.
 - **Coverage: 67.39%** (7563/11223 lines) for `DriveAssistant.app` target.
 - **Key coverage tests (`BusinessLogicCoverageTests`):**
   - `TC01`: Manual speed sign tap clear → reverts to TT38 statutory
