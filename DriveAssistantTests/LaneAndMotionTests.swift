@@ -2000,22 +2000,28 @@ extension LaneAndMotionTests {
 extension LaneAndMotionTests {
     /// Verify that a 5-second slow lane straddle keeps the merged corridor active continuously
     /// and only collapses back to single-lane width 1.5s after clearing the divider.
-    /// Calls production `evaluateLaneChangeCorridor` directly with 3 rails:
-    ///   - outerLeft  bottomX=0.20
-    ///   - divider    bottomX=0.50 (ego left=0.45, ego right=0.55)
-    ///   - outerRight bottomX=0.80
+    /// Calls production `evaluateLaneChangeCorridor` directly with 4 rails (including true divider rail):
+    ///   - outerLeft    bottomX=0.20
+    ///   - egoLeft      bottomX=0.45
+    ///   - dividerRail  bottomX=0.50  (true interior lane marking, NOT ego midpoint)
+    ///   - egoRight     bottomX=0.55
+    ///   - outerRight   bottomX=0.80
     /// Straddle at vehicleCenterX=0.52 (within ±0.14 of divider 0.50).
     /// At t=0s, 2.5s, 5.0s: isChangingLanes==true, corridor spans [0.20, 0.80] (width≈0.60).
     /// At t=5.1s: vehicleCenterX=0.68 (cleared divider), isChangingLanes stays true at t=6.0s (0.9s < 1.5s hysteresis).
-    /// At t=6.7s: isChangingLanes==false, corridor collapses to ego lanes [0.50, 0.80].
+    /// At t=6.7s: isChangingLanes==false, corridor collapses to ego lanes [0.45, 0.55].
+    /// Also verifies normal centered driving (rails at [0.32, 0.72] only, no rail under egoCenterX)
+    /// keeps isChangingLanes == false.
     func testLaneChangeCorridor_HoldsThroughoutSlowStraddleAndReleasesAfterHysteresis() {
         let detector = LaneDetector()
 
-        // Create 3 valid rails for corridor merging test
+        // Create 5 valid rails for corridor merging test (including true divider rail)
         // outerLeft: left curb / outer lane marking at bottomX=0.20
         let outerLeftPoints = sampleRailPoints(bottomX: 0.20, isLeft: true)
         // egoLeft: innermost left lane at bottomX=0.45
         let egoLeftPoints = sampleRailPoints(bottomX: 0.45, isLeft: true)
+        // dividerRail: TRUE interior lane marking at bottomX=0.50 (not ego midpoint!)
+        let dividerRailPoints = sampleRailPoints(bottomX: 0.50, isLeft: false)
         // egoRight: innermost right lane at bottomX=0.55
         let egoRightPoints = sampleRailPoints(bottomX: 0.55, isLeft: false)
         // outerRight: right curb / outer lane marking at bottomX=0.80
@@ -2025,11 +2031,12 @@ extension LaneAndMotionTests {
         let allRails: [LaneDetector.ValidRail] = [
             LaneDetector.ValidRail(points: outerLeftPoints, validAnchors: 10, meanX: 0.22, bottomX: 0.20, channel: 0, isLeft: true),
             LaneDetector.ValidRail(points: egoLeftPoints, validAnchors: 12, meanX: 0.47, bottomX: 0.45, channel: 1, isLeft: true),
-            LaneDetector.ValidRail(points: egoRightPoints, validAnchors: 12, meanX: 0.53, bottomX: 0.55, channel: 2, isLeft: false),
-            LaneDetector.ValidRail(points: outerRightPoints, validAnchors: 10, meanX: 0.78, bottomX: 0.80, channel: 3, isLeft: false)
+            LaneDetector.ValidRail(points: dividerRailPoints, validAnchors: 14, meanX: 0.50, bottomX: 0.50, channel: 2, isLeft: false),
+            LaneDetector.ValidRail(points: egoRightPoints, validAnchors: 12, meanX: 0.53, bottomX: 0.55, channel: 3, isLeft: false),
+            LaneDetector.ValidRail(points: outerRightPoints, validAnchors: 10, meanX: 0.78, bottomX: 0.80, channel: 4, isLeft: false)
         ]
 
-        let dividerBottomX = 0.50  // (0.45 + 0.55) / 2
+        let dividerBottomX = 0.50
         let egoCenterDuringStraddle = 0.52  // within ±0.14 of divider
 
         // t = 0s: start straddling
@@ -2104,6 +2111,27 @@ extension LaneAndMotionTests {
         XCTAssertFalse(result.isChangingLanes, "t=6.7s: should NOT be changing lanes (1.6s >= 1.5s hysteresis)")
         XCTAssertEqual(Double(result.corridorLeft.last?.x ?? 0), 0.45, accuracy: 0.01, "t=6.7s: corridorLeft should collapse to egoLeft (0.45)")
         XCTAssertEqual(Double(result.corridorRight.last?.x ?? 0), 0.55, accuracy: 0.01, "t=6.7s: corridorRight should collapse to egoRight (0.55)")
+
+        // --- Normal centered driving: NO divider rail under vehicle center ---
+        // Rails at [0.32, 0.72] only (ego lanes), egoCenterX = 0.52 (normal centered driving)
+        // No rail exists at 0.50 ± 0.14, so isStraddling must be false
+        let normalEgoLeftPoints = sampleRailPoints(bottomX: 0.32, isLeft: true)
+        let normalEgoRightPoints = sampleRailPoints(bottomX: 0.72, isLeft: false)
+        let normalRails: [LaneDetector.ValidRail] = [
+            LaneDetector.ValidRail(points: normalEgoLeftPoints, validAnchors: 12, meanX: 0.34, bottomX: 0.32, channel: 1, isLeft: true),
+            LaneDetector.ValidRail(points: normalEgoRightPoints, validAnchors: 12, meanX: 0.70, bottomX: 0.72, channel: 2, isLeft: false)
+        ]
+        let normalEgoCenterX = 0.52  // centered in lane, NO divider rail at 0.50
+        let normalResult = detector.evaluateLaneChangeCorridor(
+            allRails: normalRails,
+            egoLeft: normalEgoLeftPoints,
+            egoRight: normalEgoRightPoints,
+            vehicleCenterX: Double(normalEgoCenterX),
+            now: 10.0
+        )
+        XCTAssertFalse(normalResult.isChangingLanes, "Normal centered driving (no divider rail under vehicle) must NOT trigger straddling")
+        XCTAssertEqual(Double(normalResult.corridorLeft.last?.x ?? 0), 0.32, accuracy: 0.01, "Normal driving: corridorLeft should be egoLeft (0.32)")
+        XCTAssertEqual(Double(normalResult.corridorRight.last?.x ?? 0), 0.72, accuracy: 0.01, "Normal driving: corridorRight should be egoRight (0.72)")
     }
 
     /// Verify that far-horizon (y = 0.42) X-variance is attenuated by >= 50%

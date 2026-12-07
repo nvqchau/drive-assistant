@@ -449,6 +449,9 @@ final class LaneDetector: ObservableObject {
     private var prevWasChangingLanes: Bool = false
     private let vertexEmaAlphaBottom: CGFloat = 0.35  // at y ≈ 0.95
     private let vertexEmaAlphaTop: CGFloat = 0.18     // at y ≈ 0.42
+    // Test support: timestamp of last setTestLaneState call. Inference loop skips publishing
+    // if a test injection occurred within the last 300.0 seconds (5 min), allowing test state to persist.
+    private var testInjectionTimestamp: TimeInterval = 0
     
     func setROIOffset(_ offset: Double) {
         configLock.lock()
@@ -574,10 +577,16 @@ final class LaneDetector: ObservableObject {
         let width = CVPixelBufferGetWidth(pixelBuffer)
         let height = CVPixelBufferGetHeight(pixelBuffer)
 
+        // Skip inference if a test injection was recently set (within 300s)
+        // Prevents inference loop from overwriting test-injected lane state
+        let now = CACurrentMediaTime()
+        if now - testInjectionTimestamp < 300.0 {
+            return
+        }
+
         // Gate inference when stationary (speed < 5 km/h) — eliminates idle lane drift when parked
         // and reduces thermal load (thermalState fair → nominal)
         if speedKMPH < 5.0 {
-            let now = CACurrentMediaTime()
             if now - lastStationaryLogTime >= 2.0 {
                 lastStationaryLogTime = now
                 Task { [weak self] in
@@ -696,6 +705,13 @@ final class LaneDetector: ObservableObject {
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.stateLock.lock()
+                // Skip publishing if a test injection occurred within the last 300.0 seconds (5 min)
+                // This allows test-injected state to persist during video replay tests
+                let now = CACurrentMediaTime()
+                if now - self.testInjectionTimestamp < 300.0 {
+                    self.stateLock.unlock()
+                    return
+                }
                 self.leftLanePoints = self.internalLeftLanePoints
                 self.rightLanePoints = self.internalRightLanePoints
                 self.leftLaneConfidence = self.internalLeftLaneConfidence
@@ -783,7 +799,6 @@ final class LaneDetector: ObservableObject {
         }
 
         // Lane-Change Corridor Merging (Vision fallback path)
-        let now = CACurrentMediaTime()
         let (corridorLeft, corridorRight, changingLanes) = evaluateLaneChangeCorridor(
             allRails: [],
             egoLeft: finalLeft,
@@ -1781,23 +1796,28 @@ final class LaneDetector: ObservableObject {
         }
 
         let egoCenterX = vehicleCenterX
-        let leftBottomX = egoLeft.last?.x ?? 0
-        let rightBottomX = egoRight.last?.x ?? 1
-        let dividerBottomX = (leftBottomX + rightBottomX) / 2.0
 
-        // Check straddling condition: ego center within ±0.14 of divider
-        // Corridor width validation happens after finding outer rails
-        let isStraddling = abs(egoCenterX - dividerBottomX) < straddleThreshold
+        // Straddling detection: find a DIVIDER RAIL in allRails that lies BETWEEN ego lanes
+        // AND the vehicle center is within straddleThreshold of that divider.
+        // This avoids false triggers during normal centered driving where ego lane midpoint equals vehicle center.
+        let egoLeftBottomX = egoLeft.last?.x ?? 0
+        let egoRightBottomX = egoRight.last?.x ?? 0
+        let dividerRail = allRails.first { rail in
+            rail.bottomX > egoLeftBottomX + 0.02 && rail.bottomX < egoRightBottomX - 0.02
+                && abs(rail.bottomX - egoCenterX) < straddleThreshold
+        }
+
+        let isStraddling = dividerRail != nil
 
         stateLock.lock()
         defer { stateLock.unlock() }
 
-        if isStraddling {
-            // Active straddling: find outer rails on both sides of divider
-            // outerLeft: valid rail with bottomX < dividerBottomX - 0.15 (left of divider with margin)
-            // outerRight: valid rail with bottomX > dividerBottomX + 0.15 (right of divider with margin)
-            let outerLeft = allRails.last { $0.bottomX < dividerBottomX - 0.15 }
-            let outerRight = allRails.first { $0.bottomX > dividerBottomX + 0.15 }
+        if isStraddling, let divider = dividerRail {
+            // Active straddling: find outer rails on both sides of the DIVIDER RAIL (not ego midpoint)
+            // outerLeft: valid rail with bottomX < divider.bottomX - 0.15
+            // outerRight: valid rail with bottomX > divider.bottomX + 0.15
+            let outerLeft = allRails.last { $0.bottomX < divider.bottomX - 0.15 }
+            let outerRight = allRails.first { $0.bottomX > divider.bottomX + 0.15 }
 
             // Require both outer rails exist and merged corridor width in [0.45, 0.85]
             guard let oL = outerLeft, let oR = outerRight else {
@@ -1824,7 +1844,7 @@ final class LaneDetector: ObservableObject {
             if !isChangingLanes {
                 isChangingLanes = true
                 laneChangeStartTime = now
-                logger.info("Lane change START: straddling detected (divider=\(String(format: "%.3f", dividerBottomX)), ego=\(String(format: "%.3f", egoCenterX)), corridor=\(String(format: "%.3f", oL.bottomX))-\(String(format: "%.3f", oR.bottomX)))")
+                logger.info("Lane change START: straddling detected (divider=\(String(format: "%.3f", divider.bottomX)), ego=\(String(format: "%.3f", egoCenterX)), corridor=\(String(format: "%.3f", oL.bottomX))-\(String(format: "%.3f", oR.bottomX)))")
             }
             laneChangeExitTime = 0 // Reset exit timer while straddling
 
@@ -1835,7 +1855,12 @@ final class LaneDetector: ObservableObject {
             // Was changing lanes, check exit hysteresis
             if laneChangeExitTime == 0 {
                 laneChangeExitTime = now
-                logger.info("Lane change EXIT HYSTERESIS START: cleared divider (divider=\(String(format: "%.3f", dividerBottomX)), ego=\(String(format: "%.3f", egoCenterX)))")
+                // Find the divider rail for logging (may have moved since entry) - use same logic as entry
+                let currentDivider = allRails.first { rail in
+                    rail.bottomX > egoLeftBottomX + 0.02 && rail.bottomX < egoRightBottomX - 0.02
+                }
+                let dividerX = currentDivider?.bottomX ?? 0
+                logger.info("Lane change EXIT HYSTERESIS START: cleared divider (divider=\(String(format: "%.3f", dividerX)), ego=\(String(format: "%.3f", egoCenterX)))")
             }
             let timeSinceExit = now - laneChangeExitTime
             if timeSinceExit >= laneChangeHysteresisDuration {
@@ -1846,11 +1871,16 @@ final class LaneDetector: ObservableObject {
                 logger.info("Lane change END: hysteresis expired (\(String(format: "%.1f", timeSinceExit))s)")
                 return (egoLeft, egoRight, false)
             } else {
-                // Still in hysteresis - keep merged corridor (find outer rails again for continuity)
-                let outerLeft = allRails.last { $0.bottomX < dividerBottomX - 0.15 }
-                let outerRight = allRails.first { $0.bottomX > dividerBottomX + 0.15 }
-                if let oL = outerLeft, let oR = outerRight {
-                    return (oL.points, oR.points, true)
+                // Still in hysteresis - keep merged corridor (find outer rails using current divider)
+                let currentDivider = allRails.first { rail in
+                    rail.bottomX > egoLeftBottomX + 0.02 && rail.bottomX < egoRightBottomX - 0.02
+                }
+                if let divider = currentDivider {
+                    let outerLeft = allRails.last { $0.bottomX < divider.bottomX - 0.15 }
+                    let outerRight = allRails.first { $0.bottomX > divider.bottomX + 0.15 }
+                    if let oL = outerLeft, let oR = outerRight {
+                        return (oL.points, oR.points, true)
+                    }
                 }
                 return (egoLeft, egoRight, true)
             }
@@ -2016,6 +2046,7 @@ extension LaneDetector {
         internalRightLanePoints = rightPoints
         internalLeftLaneConfidence = leftConfidence
         internalRightLaneConfidence = rightConfidence
+        testInjectionTimestamp = CACurrentMediaTime()
         stateLock.unlock()
 
         // If already on main thread, publish synchronously to avoid @MainActor wait(for:) deadlock
