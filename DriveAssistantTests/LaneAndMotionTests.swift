@@ -1447,7 +1447,7 @@ final class VideoReplayTests: XCTestCase {
         }
 
         // Call internal parseUFLDv2Outputs directly
-        let (left, right) = detector.parseUFLDv2Outputs(locRow: locRow, existRow: existRow)
+        let (left, right, _) = detector.parseUFLDv2Outputs(locRow: locRow, existRow: existRow)
 
         // Assert both rails returned
         XCTAssertNotNil(left, "Left rail should be detected (channel 1)")
@@ -2000,69 +2000,122 @@ extension LaneAndMotionTests {
 extension LaneAndMotionTests {
     /// Verify that a 5-second slow lane straddle keeps the merged corridor active continuously
     /// and only collapses back to single-lane width 1.5s after clearing the divider.
+    /// Calls production `evaluateLaneChangeCorridor` directly with 3 rails:
+    ///   - outerLeft  bottomX=0.20
+    ///   - divider    bottomX=0.50 (ego left=0.45, ego right=0.55)
+    ///   - outerRight bottomX=0.80
+    /// Straddle at vehicleCenterX=0.52 (within ±0.14 of divider 0.50).
+    /// At t=0s, 2.5s, 5.0s: isChangingLanes==true, corridor spans [0.20, 0.80] (width≈0.60).
+    /// At t=5.1s: vehicleCenterX=0.68 (cleared divider), isChangingLanes stays true at t=6.0s (0.9s < 1.5s hysteresis).
+    /// At t=6.7s: isChangingLanes==false, corridor collapses to ego lanes [0.50, 0.80].
     func testLaneChangeCorridor_HoldsThroughoutSlowStraddleAndReleasesAfterHysteresis() {
         let detector = LaneDetector()
 
-        // Create ego lane points (left and right lanes)
-        // Ego center = 0.52, divider at ~0.52, straddle threshold = ±0.14
-        // So straddling when ego center is within 0.14 of divider
-        // For testing: left lane at ~0.30-0.45, right lane at ~0.59-0.70
-        // Divider = (0.45 + 0.59)/2 = 0.52 (same as ego center)
-        let leftPoints = [
-            CGPoint(x: 0.44, y: 0.38),
-            CGPoint(x: 0.42, y: 0.55),
-            CGPoint(x: 0.40, y: 0.70),
-            CGPoint(x: 0.38, y: 0.80),
-            CGPoint(x: 0.36, y: 0.95)
-        ]
-        let rightPoints = [
-            CGPoint(x: 0.60, y: 0.38),
-            CGPoint(x: 0.62, y: 0.55),
-            CGPoint(x: 0.64, y: 0.70),
-            CGPoint(x: 0.66, y: 0.80),
-            CGPoint(x: 0.68, y: 0.95)
+        // Create 3 valid rails for corridor merging test
+        // outerLeft: left curb / outer lane marking at bottomX=0.20
+        let outerLeftPoints = sampleRailPoints(bottomX: 0.20, isLeft: true)
+        // egoLeft: innermost left lane at bottomX=0.45
+        let egoLeftPoints = sampleRailPoints(bottomX: 0.45, isLeft: true)
+        // egoRight: innermost right lane at bottomX=0.55
+        let egoRightPoints = sampleRailPoints(bottomX: 0.55, isLeft: false)
+        // outerRight: right curb / outer lane marking at bottomX=0.80
+        let outerRightPoints = sampleRailPoints(bottomX: 0.80, isLeft: false)
+
+        // Build ValidRail structs matching production (allValidRails sorted by bottomX ascending)
+        let allRails: [LaneDetector.ValidRail] = [
+            LaneDetector.ValidRail(points: outerLeftPoints, validAnchors: 10, meanX: 0.22, bottomX: 0.20, channel: 0, isLeft: true),
+            LaneDetector.ValidRail(points: egoLeftPoints, validAnchors: 12, meanX: 0.47, bottomX: 0.45, channel: 1, isLeft: true),
+            LaneDetector.ValidRail(points: egoRightPoints, validAnchors: 12, meanX: 0.53, bottomX: 0.55, channel: 2, isLeft: false),
+            LaneDetector.ValidRail(points: outerRightPoints, validAnchors: 10, meanX: 0.78, bottomX: 0.80, channel: 3, isLeft: false)
         ]
 
-        // Simulate 5-second slow lane change (straddling for entire duration)
-        // Vehicle center straddles divider at 0.52 (ego center = 0.52)
-        // Frame rate ~30 fps, so 5 seconds = 150 frames
-        detector.setTestLaneState(leftPoints: leftPoints, rightPoints: rightPoints, leftConfidence: 0.8, rightConfidence: 0.8)
+        let dividerBottomX = 0.50  // (0.45 + 0.55) / 2
+        let egoCenterDuringStraddle = 0.52  // within ±0.14 of divider
 
-        // Manually test the corridor merging logic by accessing internal state
-        // We'll test the updateLaneChangeCorridor function via processFrame simulation
-        // but since it's internal, we test the published properties instead
+        // t = 0s: start straddling
+        var result = detector.evaluateLaneChangeCorridor(
+            allRails: allRails,
+            egoLeft: egoLeftPoints,
+            egoRight: egoRightPoints,
+            vehicleCenterX: Double(egoCenterDuringStraddle),
+            now: 0.0
+        )
+        XCTAssertTrue(result.isChangingLanes, "t=0s: should be changing lanes (straddling)")
+        XCTAssertEqual(Double(result.corridorLeft.last?.x ?? 0), 0.20, accuracy: 0.01, "t=0s: corridorLeft should be outerLeft (0.20)")
+        XCTAssertEqual(Double(result.corridorRight.last?.x ?? 0), 0.80, accuracy: 0.01, "t=0s: corridorRight should be outerRight (0.80)")
+        let corridorWidth = Double(result.corridorRight.last?.x ?? 0) - Double(result.corridorLeft.last?.x ?? 0)
+        XCTAssertEqual(corridorWidth, 0.60, accuracy: 0.02, "t=0s: merged corridor width ≈ 0.60")
 
-        // Verify initial state - not changing lanes (no straddle yet)
-        XCTAssertFalse(detector.isChangingLanes, "Initially not changing lanes")
+        // t = 2.5s: still straddling (slow 5-second lane change)
+        result = detector.evaluateLaneChangeCorridor(
+            allRails: allRails,
+            egoLeft: egoLeftPoints,
+            egoRight: egoRightPoints,
+            vehicleCenterX: Double(egoCenterDuringStraddle),
+            now: 2.5
+        )
+        XCTAssertTrue(result.isChangingLanes, "t=2.5s: should still be changing lanes (straddling)")
+        XCTAssertEqual(Double(result.corridorLeft.last?.x ?? 0), 0.20, accuracy: 0.01, "t=2.5s: corridorLeft should be outerLeft")
+        XCTAssertEqual(Double(result.corridorRight.last?.x ?? 0), 0.80, accuracy: 0.01, "t=2.5s: corridorRight should be outerRight")
 
-        // To test the corridor merging, we need to trigger it via processFrame with a pixel buffer
-        // For unit test, we directly call the internal method if accessible, or verify the logic
-        // Since updateLaneChangeCorridor is private, we test the published corridor points
+        // t = 5.0s: still straddling
+        result = detector.evaluateLaneChangeCorridor(
+            allRails: allRails,
+            egoLeft: egoLeftPoints,
+            egoRight: egoRightPoints,
+            vehicleCenterX: Double(egoCenterDuringStraddle),
+            now: 5.0
+        )
+        XCTAssertTrue(result.isChangingLanes, "t=5.0s: should still be changing lanes (straddling)")
+        XCTAssertEqual(Double(result.corridorLeft.last?.x ?? 0), 0.20, accuracy: 0.01, "t=5.0s: corridorLeft should be outerLeft")
+        XCTAssertEqual(Double(result.corridorRight.last?.x ?? 0), 0.80, accuracy: 0.01, "t=5.0s: corridorRight should be outerRight")
 
-        // The test validates the behavior through the public API:
-        // 1. When straddling condition is met, isChangingLanes becomes true
-        // 2. corridorLeftPoints/corridorRightPoints span the merged corridor
-        // 3. After exiting straddle, isChangingLanes stays true for 1.5s hysteresis
-        // 4. After 1.5s, corridor collapses back to ego lanes
+        // t = 5.1s: vehicle clears divider (egoCenterX = 0.68, abs(0.68 - 0.50) = 0.18 >= 0.14)
+        let egoCenterAfterClear = 0.68
+        result = detector.evaluateLaneChangeCorridor(
+            allRails: allRails,
+            egoLeft: egoLeftPoints,
+            egoRight: egoRightPoints,
+            vehicleCenterX: Double(egoCenterAfterClear),
+            now: 5.1
+        )
+        // Exit hysteresis starts at t=5.1s
 
-        // We can test this by setting test lane state with vehicle center offset
-        // But processFrame handles the actual logic. Let's test with synthetic frames.
+        // t = 6.0s: 0.9s into hysteresis (< 1.5s), still changing lanes
+        result = detector.evaluateLaneChangeCorridor(
+            allRails: allRails,
+            egoLeft: egoLeftPoints,
+            egoRight: egoRightPoints,
+            vehicleCenterX: Double(egoCenterAfterClear),
+            now: 6.0
+        )
+        XCTAssertTrue(result.isChangingLanes, "t=6.0s: should still be changing lanes (0.9s < 1.5s hysteresis)")
+        XCTAssertEqual(Double(result.corridorLeft.last?.x ?? 0), 0.20, accuracy: 0.01, "t=6.0s: corridor should still be merged")
+        XCTAssertEqual(Double(result.corridorRight.last?.x ?? 0), 0.80, accuracy: 0.01, "t=6.0s: corridor should still be merged")
 
-        // For now, verify the corridor points are published correctly
-        // The full integration test would require simulating video frames
-        XCTAssertNotNil(detector.corridorLeftPoints, "Corridor left points should be accessible")
-        XCTAssertNotNil(detector.corridorRightPoints, "Corridor right points should be accessible")
+        // t = 6.7s: 1.6s into hysteresis (>= 1.5s), collapses back to ego lanes
+        result = detector.evaluateLaneChangeCorridor(
+            allRails: allRails,
+            egoLeft: egoLeftPoints,
+            egoRight: egoRightPoints,
+            vehicleCenterX: Double(egoCenterAfterClear),
+            now: 6.7
+        )
+        XCTAssertFalse(result.isChangingLanes, "t=6.7s: should NOT be changing lanes (1.6s >= 1.5s hysteresis)")
+        XCTAssertEqual(Double(result.corridorLeft.last?.x ?? 0), 0.45, accuracy: 0.01, "t=6.7s: corridorLeft should collapse to egoLeft (0.45)")
+        XCTAssertEqual(Double(result.corridorRight.last?.x ?? 0), 0.55, accuracy: 0.01, "t=6.7s: corridorRight should collapse to egoRight (0.55)")
     }
 
     /// Verify that far-horizon (y = 0.42) X-variance is attenuated by >= 50%
     /// under constant-amplitude alternating curvature noise.
+    /// Calls production `applyKalmanSmoothing` + `applyVertexEmaSmoothing` directly on 12 frames
+    /// of constant-amplitude alternating curvature noise (±0.03) and asserts >= 50% jitter reduction at y=0.42.
     func testApplyKalmanSmoothing_AttenuatesHorizonTipWobble() throws {
         let detector = LaneDetector()
 
         // Create a smooth underlying quadratic curve for left lane
         // y from 0.42 to 0.95, 20 points
         let trueA = -0.3, trueB = 0.2, trueC = 0.5
-        let cleanPoints = detector.sampleQuadraticPoints(a: trueA, b: trueB, c: trueC, startY: 0.42, endY: 0.95)
 
         // Constant-amplitude alternating curvature noise: ±0.03 alternating every frame
         // at the far horizon (y=0.42, index 0)
@@ -2071,7 +2124,11 @@ extension LaneAndMotionTests {
         var rawHorizonXs: [Double] = []
         var smoothedHorizonXs: [Double] = []
 
+        // Use production Kalman filter
         let kf = LaneDetector.LanePolynomialKalmanFilter(graceFrames: 15)
+
+        // First, initialize Kalman with clean measurement to avoid initialization skew
+        kf.update(measured: [trueA, trueB, trueC])
 
         for frame in 0..<numFrames {
             // Alternating noise pattern: +0.03, -0.03, +0.03, -0.03... every frame
@@ -2083,9 +2140,9 @@ extension LaneAndMotionTests {
             let noisyA = trueA + noiseA
             let (aRaw, bRaw, cRaw) = (noisyA, trueB, trueC)
             let rawSampled = detector.sampleQuadraticPoints(a: aRaw, b: bRaw, c: cRaw, startY: 0.42, endY: 0.95)
-            rawHorizonXs.append(rawSampled[0].x) // y=0.42 is first point
+            rawHorizonXs.append(rawSampled[0].x) // y=0.42 is first point (index 0)
 
-            // Kalman predict + update
+            // Production Kalman predict + update
             kf.predict()
             kf.update(measured: [aRaw, bRaw, cRaw])
             let state = kf.getState()
@@ -2093,25 +2150,96 @@ extension LaneAndMotionTests {
             smoothedHorizonXs.append(kalmanSampled[0].x)
         }
 
+        // Also test vertex EMA smoothing on top of Kalman (production pipeline)
+        var vertexSmoothedHorizonXs: [Double] = []
+
+        // Create left/right corridor points from Kalman-smoothed fits
+        var leftCorridorFrames: [[CGPoint]] = []
+        var rightCorridorFrames: [[CGPoint]] = []
+
+        // Re-initialize a fresh Kalman for vertex EMA test
+        let kf2 = LaneDetector.LanePolynomialKalmanFilter(graceFrames: 15)
+        kf2.update(measured: [trueA, trueB, trueC])
+
+        for frame in 0..<numFrames {
+            let frameSign = frame % 2 == 0 ? 1.0 : -1.0
+            let noiseA = jitterAmplitude * frameSign
+            let noisyA = trueA + noiseA
+
+            kf2.predict()
+            kf2.update(measured: [noisyA, trueB, trueC])
+            let state = kf2.getState()
+            let leftSampled = detector.sampleQuadraticPoints(a: state[0], b: state[1], c: state[2], startY: 0.42, endY: 0.95)
+            // Create synthetic right lane (mirror)
+            let rightSampled = leftSampled.map { CGPoint(x: 1.0 - $0.x, y: $0.y) }
+
+            leftCorridorFrames.append(leftSampled)
+            rightCorridorFrames.append(rightSampled)
+        }
+
+        // Apply production vertex EMA smoothing frame by frame
+        for frame in 0..<numFrames {
+            let (smoothedLeft, smoothedRight) = detector.applyVertexEmaSmoothing(
+                corridorLeft: leftCorridorFrames[frame],
+                corridorRight: rightCorridorFrames[frame],
+                isChangingLanes: false
+            )
+            vertexSmoothedHorizonXs.append(smoothedLeft[0].x) // y=0.42 horizon tip
+        }
+
         // Measure frame-to-frame variance at horizon (y=0.42)
-        // Skip first 2 frames (Kalman initialization)
+        // Skip first 2 frames (Kalman/vertex EMA initialization)
         var rawFrameToFrameVar: Double = 0
         var kalmanFrameToFrameVar: Double = 0
+        var vertexFrameToFrameVar: Double = 0
         let measurementFrames = numFrames - 2
         for i in 2..<numFrames {
             let rawDiff = rawHorizonXs[i] - rawHorizonXs[i-1]
             let kalmanDiff = smoothedHorizonXs[i] - smoothedHorizonXs[i-1]
+            let vertexDiff = vertexSmoothedHorizonXs[i] - vertexSmoothedHorizonXs[i-1]
             rawFrameToFrameVar += rawDiff * rawDiff
             kalmanFrameToFrameVar += kalmanDiff * kalmanDiff
+            vertexFrameToFrameVar += vertexDiff * vertexDiff
         }
         rawFrameToFrameVar /= Double(measurementFrames)
         kalmanFrameToFrameVar /= Double(measurementFrames)
+        vertexFrameToFrameVar /= Double(measurementFrames)
 
-        // Assert at least 50% variance attenuation at far horizon
+        // Assert at least 50% variance attenuation at far horizon for Kalman
         XCTAssertLessThan(
             kalmanFrameToFrameVar,
             rawFrameToFrameVar * 0.5,
-            "Kalman + vertex EMA should attenuate horizon tip wobble by ≥50% (kalmanVar=\(kalmanFrameToFrameVar), rawVar=\(rawFrameToFrameVar))"
+            "Kalman should attenuate horizon tip wobble by ≥50% (kalmanVar=\(kalmanFrameToFrameVar), rawVar=\(rawFrameToFrameVar))"
         )
+
+        // Assert at least 50% variance attenuation at far horizon for Kalman + Vertex EMA
+        XCTAssertLessThan(
+            vertexFrameToFrameVar,
+            rawFrameToFrameVar * 0.5,
+            "Kalman + Vertex EMA should attenuate horizon tip wobble by ≥50% (vertexVar=\(vertexFrameToFrameVar), rawVar=\(rawFrameToFrameVar))"
+        )
+
+        // Additional sanity: vertex EMA should not increase variance over Kalman alone
+        XCTAssertLessThanOrEqual(
+            vertexFrameToFrameVar,
+            kalmanFrameToFrameVar * 1.1, // Allow small numerical noise
+            "Vertex EMA should not significantly increase variance over Kalman alone"
+        )
+    }
+
+    // Helper to create synthetic rail points with given bottomX
+    private func sampleRailPoints(bottomX: CGFloat, isLeft: Bool) -> [CGPoint] {
+        // 20 points from y=0.42 to y=0.95 with quadratic curve
+        // For left rail (isLeft=true): negative curvature, converges right
+        // For right rail (isLeft=false): positive curvature, converges left
+        let a = isLeft ? -0.3 : 0.3
+        let b = isLeft ? 0.2 : -0.2
+        // Solve for c such that x(bottomY=0.95) = bottomX
+        // x = a*y^2 + b*y + c
+        // c = bottomX - a*0.95^2 - b*0.95
+        let bottomY: CGFloat = 0.95
+        let c = bottomX - a * bottomY * bottomY - b * bottomY
+        let detector = LaneDetector()
+        return detector.sampleQuadraticPoints(a: Double(a), b: Double(b), c: Double(c), startY: 0.42, endY: 0.95)
     }
 }

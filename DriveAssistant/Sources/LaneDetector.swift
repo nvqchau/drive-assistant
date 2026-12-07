@@ -34,6 +34,17 @@ final class LaneDetector: ObservableObject {
         let rightLaneConfidence: Float
     }
 
+    /// Geometrically valid regularized rail from UFLDv2 channel
+    /// Used for true two-lane corridor merging across all 4 CULane channels
+    struct ValidRail {
+        let points: [CGPoint]       // regularized (20 resampled points)
+        let validAnchors: Int
+        let meanX: CGFloat          // mean x of regularized points
+        let bottomX: CGFloat        // x at y ≈ 0.95 (bottom of ROI)
+        let channel: Int
+        let isLeft: Bool            // true if negative slope (left rail), false if positive (right rail)
+    }
+
     func getLaneState() -> LaneState {
         stateLock.lock()
         defer { stateLock.unlock() }
@@ -435,6 +446,7 @@ final class LaneDetector: ObservableObject {
     // Point-space EMA vertex smoothing state
     private var prevCorridorLeftVertices: [CGPoint]?
     private var prevCorridorRightVertices: [CGPoint]?
+    private var prevWasChangingLanes: Bool = false
     private let vertexEmaAlphaBottom: CGFloat = 0.35  // at y ≈ 0.95
     private let vertexEmaAlphaTop: CGFloat = 0.18     // at y ≈ 0.42
     
@@ -619,7 +631,7 @@ final class LaneDetector: ObservableObject {
 
         // Try UFLDv2 row-anchor inference first
         if let model = ufldv2Model,
-           let (leftFit, rightFit) = runUFLDv2Inference(pixelBuffer: pixelBuffer, imageSize: CGSize(width: width, height: height)) {
+           let (leftFit, rightFit, allValidRails) = runUFLDv2Inference(pixelBuffer: pixelBuffer, imageSize: CGSize(width: width, height: height)) {
 
             // Apply Kalman filter smoothing with grace window
             let (smoothedLeft, smoothedRight, leftConf, rightConf) = applyKalmanSmoothing(leftFit: leftFit, rightFit: rightFit)
@@ -640,12 +652,14 @@ final class LaneDetector: ObservableObject {
 
             // Lane-Change Corridor Merging: detect straddling and merge adjacent lanes into unified corridor
             // Uses finalLeft/finalRight (post-Kalman, post-synthesis) for robust detection
-            let (corridorLeft, corridorRight, changingLanes) = updateLaneChangeCorridor(
-                leftPoints: finalLeft,
-                rightPoints: finalRight,
-                leftConfidence: finalLeftConf,
-                rightConfidence: finalRightConf,
-                vehicleCenterX: 0.5 + Double(roiCenterOffsetX)
+            // Pass allValidRails from UFLDv2 for true two-lane corridor merging
+            let now = CACurrentMediaTime()
+            let (corridorLeft, corridorRight, changingLanes) = evaluateLaneChangeCorridor(
+                allRails: allValidRails,
+                egoLeft: finalLeft,
+                egoRight: finalRight,
+                vehicleCenterX: 0.5 + Double(roiCenterOffsetX),
+                now: now
             )
 
             // Apply point-space vertex EMA smoothing to corridor points
@@ -655,8 +669,7 @@ final class LaneDetector: ObservableObject {
                 isChangingLanes: changingLanes
             )
 
-            // Periodic ldws_debug diagnostic logging (every 2.0s)
-            let now = CACurrentMediaTime()
+            // Periodic ldws_debug diagnostic logging (every 2.0s) - reuse 'now' from corridor evaluation
             if now - lastLaneDebugLogTime >= 2.0 {
                 lastLaneDebugLogTime = now
                 let diagLeftConf = finalLeftConf
@@ -770,12 +783,13 @@ final class LaneDetector: ObservableObject {
         }
 
         // Lane-Change Corridor Merging (Vision fallback path)
-        let (corridorLeft, corridorRight, changingLanes) = updateLaneChangeCorridor(
-            leftPoints: finalLeft,
-            rightPoints: finalRight,
-            leftConfidence: finalLeftConf,
-            rightConfidence: finalRightConf,
-            vehicleCenterX: 0.5 + Double(roiCenterOffsetX)
+        let now = CACurrentMediaTime()
+        let (corridorLeft, corridorRight, changingLanes) = evaluateLaneChangeCorridor(
+            allRails: [],
+            egoLeft: finalLeft,
+            egoRight: finalRight,
+            vehicleCenterX: 0.5 + Double(roiCenterOffsetX),
+            now: now
         )
 
         // Apply point-space vertex EMA smoothing to corridor points
@@ -785,8 +799,7 @@ final class LaneDetector: ObservableObject {
             isChangingLanes: changingLanes
         )
 
-        // Periodic ldws_debug diagnostic logging (every 2.0s)
-        let now = CACurrentMediaTime()
+        // Periodic ldws_debug diagnostic logging (every 2.0s) - reuse 'now' from corridor evaluation
         if now - lastLaneDebugLogTime >= 2.0 {
             lastLaneDebugLogTime = now
             let diagContours = contours.count
@@ -856,7 +869,7 @@ final class LaneDetector: ObservableObject {
         }
     }
 
-    private func runUFLDv2Inference(pixelBuffer: CVPixelBuffer, imageSize: CGSize) -> (left: [CGPoint]?, right: [CGPoint]?)? {
+    private func runUFLDv2Inference(pixelBuffer: CVPixelBuffer, imageSize: CGSize) -> (left: [CGPoint]?, right: [CGPoint]?, allRails: [ValidRail])? {
         guard let model = ufldv2Model, let visionModel = ufldv2VisionModel else { return nil }
 
         // CULane crop_ratio=0.6: bottom 60% of frame (top-down y=0.40...1.0)
@@ -869,6 +882,7 @@ final class LaneDetector: ObservableObject {
 
         var leftFit: [CGPoint]?
         var rightFit: [CGPoint]?
+        var allValidRails: [ValidRail] = []
         let semaphore = DispatchSemaphore(value: 0)
 
         let request = VNCoreMLRequest(model: visionModel) { [weak self] request, error in
@@ -909,9 +923,10 @@ final class LaneDetector: ObservableObject {
                 return
             }
 
-            let (lf, rf) = self?.parseUFLDv2Outputs(locRow: locRow, existRow: existRow) ?? (nil, nil)
+            let (lf, rf, rails) = self?.parseUFLDv2Outputs(locRow: locRow, existRow: existRow) ?? (nil, nil, [])
             leftFit = lf
             rightFit = rf
+            allValidRails = rails
         }
         request.imageCropAndScaleOption = .scaleFill
 
@@ -930,18 +945,18 @@ final class LaneDetector: ObservableObject {
         // Require >= 4 valid anchor points per lane
         if let left = leftFit, left.count >= 4,
            let right = rightFit, right.count >= 4 {
-            return (left, right)
+            return (left, right, allValidRails)
         }
         if let left = leftFit, left.count >= 4, rightFit == nil {
-            return (left, nil)
+            return (left, nil, allValidRails)
         }
         if let right = rightFit, right.count >= 4, leftFit == nil {
-            return (nil, right)
+            return (nil, right, allValidRails)
         }
         return nil
     }
 
-    internal func parseUFLDv2Outputs(locRow: MLMultiArray, existRow: MLMultiArray) -> (left: [CGPoint]?, right: [CGPoint]?) {
+    internal func parseUFLDv2Outputs(locRow: MLMultiArray, existRow: MLMultiArray) -> (left: [CGPoint]?, right: [CGPoint]?, allValidRails: [ValidRail]) {
         // loc_row: [1, 200, 72, 4] -> bin logits for 200 positions, 72 rows, 4 CULane channels
         // exist_row: [1, 2, 72, 4] -> existence logits [bg, fg] for 72 rows, 4 channels
         // CULane format: 4 channels representing different lane lines
@@ -961,17 +976,9 @@ final class LaneDetector: ObservableObject {
             return existRow[[0, NSNumber(value: cls), NSNumber(value: r), NSNumber(value: c)]].floatValue
         }
 
-        // Collect lane candidates from ALL 4 channels - validate & regularize EACH CHANNEL before selection
-        struct RegularizedCandidate {
-            let points: [CGPoint]       // already regularized (20 resampled points)
-            let validAnchors: Int
-            let meanX: CGFloat          // mean x of regularized points
-            let bottomX: CGFloat        // x at y ≈ 0.95 (bottom of ROI)
-            let channel: Int
-        }
-
-        var leftCandidates: [RegularizedCandidate] = []
-        var rightCandidates: [RegularizedCandidate] = []
+        // Collect ALL geometrically valid regularized rails across ALL 4 CULane channels
+        // Each valid rail has: points, bottomX, meanX, channel, isLeft (perspective slope sign)
+        var allValidRails: [ValidRail] = []
         var channelAnchorCounts = [Int: Int]()
 
         // Process all 4 CULane channels
@@ -1036,52 +1043,52 @@ final class LaneDetector: ObservableObject {
             // Require minimum 4 valid anchors for a candidate lane
             guard validAnchors >= 4 else { continue }
 
-            // REGULARIZE THIS CHANNEL'S POINTS BEFORE CLASSIFICATION
-            // This filters out vertical outer-curb channels (slope ≈ 0) that fail slope bounds
-            // Left rail needs negative slope [-2.2, -0.08], right rail needs positive [0.08, 2.2]
-            // We don't know left/right yet, so try both and see which (if any) passes
+            // REGULARIZE THIS CHANNEL'S POINTS - try both left/right perspective slopes
             let isLeftCandidate = channelPoints.isEmpty ? false : (channelPoints.reduce(0) { $0 + $1.x } / CGFloat(channelPoints.count) < 0.50)
-            let regularizedPoints = regularizeLaneRail(channelPoints, isLeft: isLeftCandidate)
-
-            // If regularization fails for assumed side, try the opposite side
-            var finalRegularized = regularizedPoints
+            var regularizedPoints = regularizeLaneRail(channelPoints, isLeft: isLeftCandidate)
             var finalIsLeft = isLeftCandidate
-            if finalRegularized == nil {
-                finalRegularized = regularizeLaneRail(channelPoints, isLeft: !isLeftCandidate)
+            if regularizedPoints == nil {
+                regularizedPoints = regularizeLaneRail(channelPoints, isLeft: !isLeftCandidate)
                 finalIsLeft = !isLeftCandidate
             }
 
             // If still nil after both attempts, this channel is invalid (e.g., vertical curb)
-            guard let regularized = finalRegularized else { continue }
+            guard let regularized = regularizedPoints else { continue }
 
             let meanX = regularized.reduce(0) { $0 + $1.x } / CGFloat(regularized.count)
             let bottomX = regularized.last?.x ?? 0
 
-            // Classify as ego-left or ego-right based on REGULARIZED position
-            // Ego-left: meanX < 0.50 AND bottomX < 0.52 (left side of frame)
-            // Ego-right: meanX > 0.50 AND bottomX > 0.48 (right side of frame)
-            if meanX < 0.50 && bottomX < 0.52 {
-                leftCandidates.append(RegularizedCandidate(points: regularized, validAnchors: validAnchors, meanX: meanX, bottomX: bottomX, channel: channel))
-            } else if meanX > 0.50 && bottomX > 0.48 {
-                rightCandidates.append(RegularizedCandidate(points: regularized, validAnchors: validAnchors, meanX: meanX, bottomX: bottomX, channel: channel))
-            }
+            // Store ALL geometrically valid rails for corridor merging
+            allValidRails.append(ValidRail(
+                points: regularized,
+                validAnchors: validAnchors,
+                meanX: meanX,
+                bottomX: bottomX,
+                channel: channel,
+                isLeft: finalIsLeft
+            ))
         }
 
-        // Select innermost ego-lane rails (closest to ego center 0.50), not outer curb rails
-        // bestLeft: among leftCandidates (meanX < 0.50 && bottomX < 0.52), pick candidate closest to ego center (max bottomX)
-        // If within 0.03 of each other in bottomX, fallback to validAnchors
-        let bestLeft: RegularizedCandidate?
-        if let maxBottomXLeft = leftCandidates.max(by: { $0.bottomX < $1.bottomX })?.bottomX {
-            let innermostCandidates = leftCandidates.filter { abs($0.bottomX - maxBottomXLeft) <= 0.03 }
+        // Sort all valid rails by bottomX ascending (left to right)
+        allValidRails.sort { $0.bottomX < $1.bottomX }
+
+        // Select innermost ego-lane rails (closest to ego center 0.50) from allValidRails
+        // bestLeft: among rails with isLeft=true and bottomX < 0.52, pick closest to ego center (max bottomX)
+        // bestRight: among rails with isLeft=false and bottomX > 0.48, pick closest to ego center (min bottomX)
+        let leftRails = allValidRails.filter { $0.isLeft && $0.bottomX < 0.52 }
+        let rightRails = allValidRails.filter { !$0.isLeft && $0.bottomX > 0.48 }
+
+        let bestLeft: ValidRail?
+        if let maxBottomXLeft = leftRails.max(by: { $0.bottomX < $1.bottomX })?.bottomX {
+            let innermostCandidates = leftRails.filter { abs($0.bottomX - maxBottomXLeft) <= 0.03 }
             bestLeft = innermostCandidates.max(by: { $0.validAnchors < $1.validAnchors })
         } else {
             bestLeft = nil
         }
 
-        // bestRight: among rightCandidates (meanX > 0.50 && bottomX > 0.48), pick candidate closest to ego center (min bottomX)
-        let bestRight: RegularizedCandidate?
-        if let minBottomXRight = rightCandidates.min(by: { $0.bottomX < $1.bottomX })?.bottomX {
-            let innermostCandidates = rightCandidates.filter { abs($0.bottomX - minBottomXRight) <= 0.03 }
+        let bestRight: ValidRail?
+        if let minBottomXRight = rightRails.min(by: { $0.bottomX < $1.bottomX })?.bottomX {
+            let innermostCandidates = rightRails.filter { abs($0.bottomX - minBottomXRight) <= 0.03 }
             bestRight = innermostCandidates.max(by: { $0.validAnchors < $1.validAnchors })
         } else {
             bestRight = nil
@@ -1127,8 +1134,8 @@ final class LaneDetector: ObservableObject {
             let leftBX = bestLeft?.bottomX ?? 0
             let rightCh = bestRight?.channel ?? -1
             let rightBX = bestRight?.bottomX ?? 0
-            let leftCount = leftCandidates.count
-            let rightCount = rightCandidates.count
+            let leftCount = leftRails.count
+            let rightCount = rightRails.count
             let guardStr = guardReasons.isEmpty ? "none" : guardReasons.joined(separator: ",")
             Task { [weak self] in
                 await self?.diagnostics?.record(type: "ldws_debug",
@@ -1137,9 +1144,9 @@ final class LaneDetector: ObservableObject {
         }
 
         // Log per-channel anchor counts + selected rail bottomX for diagnostics (logger)
-        logger.info("UFLDv2 anchors: ch0=\(channelAnchorCounts[0] ?? 0) ch1=\(channelAnchorCounts[1] ?? 0) ch2=\(channelAnchorCounts[2] ?? 0) ch3=\(channelAnchorCounts[3] ?? 0) | leftCandidates=\(leftCandidates.count) rightCandidates=\(rightCandidates.count) | selectedLeft=\(bestLeft?.channel ?? -1)(bottomX=\(String(format: "%.3f", bestLeft?.bottomX ?? 0))) selectedRight=\(bestRight?.channel ?? -1)(bottomX=\(String(format: "%.3f", bestRight?.bottomX ?? 0)))")
+        logger.info("UFLDv2 anchors: ch0=\(channelAnchorCounts[0] ?? 0) ch1=\(channelAnchorCounts[1] ?? 0) ch2=\(channelAnchorCounts[2] ?? 0) ch3=\(channelAnchorCounts[3] ?? 0) | leftCandidates=\(leftRails.count) rightCandidates=\(rightRails.count) | selectedLeft=\(bestLeft?.channel ?? -1)(bottomX=\(String(format: "%.3f", bestLeft?.bottomX ?? 0))) selectedRight=\(bestRight?.channel ?? -1)(bottomX=\(String(format: "%.3f", bestRight?.bottomX ?? 0)))")
 
-        return (regularizedLeft, regularizedRight)
+        return (regularizedLeft, regularizedRight, allValidRails)
     }
 
     /// Filter horizontal outlier spikes and fit quadratic polynomial (preferred) or linear fallback.
@@ -1745,62 +1752,84 @@ final class LaneDetector: ObservableObject {
 
     // MARK: - Lane-Change Corridor Merging Implementation
 
-    /// Detect active straddling and merge adjacent ego/target lanes into unified corridor.
-    /// - Returns: (corridorLeftPoints, corridorRightPoints, isChangingLanes)
-    ///   - When straddling: corridor spans [outerLeft, outerRight] covering both lanes
-    ///   - When not straddling: corridor matches ego-lane rails (leftLanePoints, rightLanePoints)
-    ///   - isChangingLanes stays true during straddle + 1.5s exit hysteresis
-    private func updateLaneChangeCorridor(
-        leftPoints: [CGPoint],
-        rightPoints: [CGPoint],
-        leftConfidence: Float,
-        rightConfidence: Float,
-        vehicleCenterX: Double
+    /// Evaluate true two-lane corridor merging using ALL valid rails from UFLDv2.
+    /// - Parameters:
+    ///   - allRails: All geometrically valid regularized rails from all 4 CULane channels, sorted by bottomX ascending
+    ///   - egoLeft: Current ego left lane points (innermost left rail)
+    ///   - egoRight: Current ego right lane points (innermost right rail)
+    ///   - vehicleCenterX: Normalized vehicle center X position
+    ///   - now: Current timestamp
+    /// - Returns: (corridorLeft, corridorRight, isChangingLanes)
+    ///   - When actively straddling: corridor spans [outerLeft, outerRight] merging both lanes
+    ///   - During 1.5s exit hysteresis after clearing divider: corridor stays merged, isChangingLanes=true
+    ///   - Otherwise: corridor matches ego lanes, isChangingLanes=false
+    internal func evaluateLaneChangeCorridor(
+        allRails: [ValidRail],
+        egoLeft: [CGPoint]?,
+        egoRight: [CGPoint]?,
+        vehicleCenterX: Double,
+        now: TimeInterval
     ) -> (corridorLeft: [CGPoint], corridorRight: [CGPoint], isChangingLanes: Bool) {
-        let now = CACurrentMediaTime()
-        let egoCenterX = vehicleCenterX
-
-        // Require both lanes with good confidence and valid points
-        guard leftConfidence > 0.5, rightConfidence > 0.5,
-              !leftPoints.isEmpty, !rightPoints.isEmpty else {
-            // Not enough confidence for corridor merging - return ego lanes
+        // Require ego lanes with valid points
+        guard let egoLeft, let egoRight, !egoLeft.isEmpty, !egoRight.isEmpty else {
             stateLock.lock()
             isChangingLanes = false
             laneChangeStartTime = 0
             laneChangeExitTime = 0
             stateLock.unlock()
-            return (leftPoints, rightPoints, false)
+            return (egoLeft ?? [], egoRight ?? [], false)
         }
 
-        // Get bottom X positions of innermost (ego) lane markings
-        let leftBottomX = leftPoints.last?.x ?? 0
-        let rightBottomX = rightPoints.last?.x ?? 1
-        let dividerBottomX = (leftBottomX + rightBottomX) / 2.0  // center divider between ego lanes
-        let mergedBottomWidth = rightBottomX - leftBottomX
+        let egoCenterX = vehicleCenterX
+        let leftBottomX = egoLeft.last?.x ?? 0
+        let rightBottomX = egoRight.last?.x ?? 1
+        let dividerBottomX = (leftBottomX + rightBottomX) / 2.0
 
-        // Check straddling condition: ego center within ±0.14 of divider AND valid merged width
-        let isStraddling = abs(egoCenterX - dividerBottomX) < straddleThreshold &&
-                           mergedBottomWidth >= minMergedBottomWidth &&
-                           mergedBottomWidth <= maxMergedBottomWidth
+        // Check straddling condition: ego center within ±0.14 of divider
+        // Corridor width validation happens after finding outer rails
+        let isStraddling = abs(egoCenterX - dividerBottomX) < straddleThreshold
 
         stateLock.lock()
         defer { stateLock.unlock() }
 
         if isStraddling {
+            // Active straddling: find outer rails on both sides of divider
+            // outerLeft: valid rail with bottomX < dividerBottomX - 0.15 (left of divider with margin)
+            // outerRight: valid rail with bottomX > dividerBottomX + 0.15 (right of divider with margin)
+            let outerLeft = allRails.last { $0.bottomX < dividerBottomX - 0.15 }
+            let outerRight = allRails.first { $0.bottomX > dividerBottomX + 0.15 }
+
+            // Require both outer rails exist and merged corridor width in [0.45, 0.85]
+            guard let oL = outerLeft, let oR = outerRight else {
+                // Fallback to ego lanes if outer rails not found
+                if !isChangingLanes {
+                    isChangingLanes = true
+                    laneChangeStartTime = now
+                }
+                laneChangeExitTime = 0
+                return (egoLeft, egoRight, true)
+            }
+
+            let corridorWidth = oR.bottomX - oL.bottomX
+            guard corridorWidth >= minMergedBottomWidth && corridorWidth <= maxMergedBottomWidth else {
+                if !isChangingLanes {
+                    isChangingLanes = true
+                    laneChangeStartTime = now
+                }
+                laneChangeExitTime = 0
+                return (egoLeft, egoRight, true)
+            }
+
             // Enter or continue lane change
             if !isChangingLanes {
                 isChangingLanes = true
                 laneChangeStartTime = now
-                logger.info("Lane change START: straddling detected (divider=\(String(format: "%.3f", dividerBottomX)), ego=\(String(format: "%.3f", egoCenterX)), width=\(String(format: "%.3f", mergedBottomWidth)))")
+                logger.info("Lane change START: straddling detected (divider=\(String(format: "%.3f", dividerBottomX)), ego=\(String(format: "%.3f", egoCenterX)), corridor=\(String(format: "%.3f", oL.bottomX))-\(String(format: "%.3f", oR.bottomX)))")
             }
             laneChangeExitTime = 0 // Reset exit timer while straddling
 
-            // Find OUTER lane markings (beyond the ego lanes) by looking at UFLDv2 candidates
-            // For now, use the detected left/right as outer boundaries since they span the full corridor
-            // In a full implementation, we'd track outer curb channels separately
-            let corridorLeft = leftPoints   // outer left (left curb or left lane)
-            let corridorRight = rightPoints // outer right (right curb or right lane)
-            return (corridorLeft, corridorRight, true)
+            // Span corridor across both lanes: outerLeft to outerRight
+            return (oL.points, oR.points, true)
 
         } else if isChangingLanes {
             // Was changing lanes, check exit hysteresis
@@ -1815,16 +1844,19 @@ final class LaneDetector: ObservableObject {
                 laneChangeStartTime = 0
                 laneChangeExitTime = 0
                 logger.info("Lane change END: hysteresis expired (\(String(format: "%.1f", timeSinceExit))s)")
-                return (leftPoints, rightPoints, false)
+                return (egoLeft, egoRight, false)
             } else {
-                // Still in hysteresis - keep merged corridor
-                let corridorLeft = leftPoints
-                let corridorRight = rightPoints
-                return (corridorLeft, corridorRight, true)
+                // Still in hysteresis - keep merged corridor (find outer rails again for continuity)
+                let outerLeft = allRails.last { $0.bottomX < dividerBottomX - 0.15 }
+                let outerRight = allRails.first { $0.bottomX > dividerBottomX + 0.15 }
+                if let oL = outerLeft, let oR = outerRight {
+                    return (oL.points, oR.points, true)
+                }
+                return (egoLeft, egoRight, true)
             }
         } else {
             // Not changing lanes, not straddling - return ego lanes
-            return (leftPoints, rightPoints, false)
+            return (egoLeft, egoRight, false)
         }
     }
 
@@ -1832,17 +1864,17 @@ final class LaneDetector: ObservableObject {
 
     /// Apply per-vertex exponential moving average to corridor points.
     /// Alpha varies linearly: 0.35 at bottom (y=0.95), 0.18 at top (y=0.42).
-    /// Resets on lane-change corridor transitions (isChangingLanes toggles).
-    private func applyVertexEmaSmoothing(
+    /// Resets ONLY on lane-change corridor transitions (isChangingLanes != prevWasChangingLanes).
+    internal func applyVertexEmaSmoothing(
         corridorLeft: [CGPoint],
         corridorRight: [CGPoint],
         isChangingLanes: Bool
     ) -> (smoothedLeft: [CGPoint], smoothedRight: [CGPoint]) {
-        // Reset vertex history on corridor transitions
-        if isChangingLanes != (prevCorridorLeftVertices != nil || prevCorridorRightVertices != nil) {
-            // Transition detected (entering or exiting lane change)
+        // Reset vertex history ONLY on actual corridor transitions
+        if isChangingLanes != prevWasChangingLanes {
             prevCorridorLeftVertices = nil
             prevCorridorRightVertices = nil
+            prevWasChangingLanes = isChangingLanes
         }
 
         guard !corridorLeft.isEmpty, !corridorRight.isEmpty,
