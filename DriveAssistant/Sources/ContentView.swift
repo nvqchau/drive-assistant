@@ -1113,7 +1113,12 @@ private struct LaneCarpet: View {
         let horizonTopY = canvasSize.height * horizonY
         let bottomY = canvasSize.height
         let effectiveTopY = vehicleRect.map { max(horizonTopY, min(bottomY, $0.maxY)) } ?? horizonTopY
-        
+
+        // Use corridor points during lane change (merged dual-lane corridor), else ego-lane points
+        let useCorridor = laneDetector.isChangingLanes &&
+                          !laneDetector.corridorLeftPoints.isEmpty &&
+                          !laneDetector.corridorRightPoints.isEmpty
+
         if hasDynamicLanes {
             // Aspect-fill transform matching screenRect(forVisionBox:in:)
             let videoSize = cameraFrameSize
@@ -1130,8 +1135,8 @@ private struct LaneCarpet: View {
                 return CGPoint(x: rawX * scale + xOffset, y: rawY * scale + yOffset)
             }
 
-            var leftPoints = laneDetector.leftLanePoints.map(transformPoint)
-            var rightPoints = laneDetector.rightLanePoints.map(transformPoint)
+            var leftPoints = (useCorridor ? laneDetector.corridorLeftPoints : laneDetector.leftLanePoints).map(transformPoint)
+            var rightPoints = (useCorridor ? laneDetector.corridorRightPoints : laneDetector.rightLanePoints).map(transformPoint)
 
             // Clip dynamic curved rails to effectiveTopY (interpolate at boundary)
             leftPoints = clipPointsToY(leftPoints, minY: effectiveTopY)

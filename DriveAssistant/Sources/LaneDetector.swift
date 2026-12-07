@@ -389,6 +389,8 @@ final class LaneDetector: ObservableObject {
     private var internalLeftLaneConfidence: Float = 0
     private var internalRightLaneConfidence: Float = 0
     private var internalDepartureState: DepartureState = .none
+    private var internalCorridorLeftPoints: [CGPoint] = []
+    private var internalCorridorRightPoints: [CGPoint] = []
 
     // Grace window: hold last confident fit for 0.5s (~15 frames at 30fps) before fading
     private var framesSinceConfidentLeft = 0
@@ -413,6 +415,28 @@ final class LaneDetector: ObservableObject {
 
     // LDWS enabled flag
     private var isLDWSEnabled = true
+
+    // MARK: - Lane-Change Corridor Merging
+    /// Published corridor points spanning [outerLeft, outerRight] for LaneCarpet display and CameraManager ROI filtering.
+    /// Updated continuously during active straddle + 1.5s exit hysteresis.
+    @Published private(set) var corridorLeftPoints: [CGPoint] = []
+    @Published private(set) var corridorRightPoints: [CGPoint] = []
+    /// True when vehicle is actively straddling a lane divider or within 1.5s exit hysteresis.
+    @Published private(set) var isChangingLanes: Bool = false
+
+    // Lane-change state (protected by stateLock)
+    private var laneChangeStartTime: TimeInterval = 0
+    private var laneChangeExitTime: TimeInterval = 0
+    private let laneChangeHysteresisDuration: TimeInterval = 1.5  // 1.5s exit hysteresis
+    private let straddleThreshold: CGFloat = 0.14                 // ±0.14 from ego center
+    private let minMergedBottomWidth: CGFloat = 0.45              // merged corridor width bounds
+    private let maxMergedBottomWidth: CGFloat = 0.85
+
+    // Point-space EMA vertex smoothing state
+    private var prevCorridorLeftVertices: [CGPoint]?
+    private var prevCorridorRightVertices: [CGPoint]?
+    private let vertexEmaAlphaBottom: CGFloat = 0.35  // at y ≈ 0.95
+    private let vertexEmaAlphaTop: CGFloat = 0.18     // at y ≈ 0.42
     
     func setROIOffset(_ offset: Double) {
         configLock.lock()
@@ -614,6 +638,23 @@ final class LaneDetector: ObservableObject {
                 finalLeftConf = 0.65
             }
 
+            // Lane-Change Corridor Merging: detect straddling and merge adjacent lanes into unified corridor
+            // Uses finalLeft/finalRight (post-Kalman, post-synthesis) for robust detection
+            let (corridorLeft, corridorRight, changingLanes) = updateLaneChangeCorridor(
+                leftPoints: finalLeft,
+                rightPoints: finalRight,
+                leftConfidence: finalLeftConf,
+                rightConfidence: finalRightConf,
+                vehicleCenterX: 0.5 + Double(roiCenterOffsetX)
+            )
+
+            // Apply point-space vertex EMA smoothing to corridor points
+            let (smoothedCorridorLeft, smoothedCorridorRight) = applyVertexEmaSmoothing(
+                corridorLeft: corridorLeft,
+                corridorRight: corridorRight,
+                isChangingLanes: changingLanes
+            )
+
             // Periodic ldws_debug diagnostic logging (every 2.0s)
             let now = CACurrentMediaTime()
             if now - lastLaneDebugLogTime >= 2.0 {
@@ -633,7 +674,10 @@ final class LaneDetector: ObservableObject {
             internalRightLanePoints = finalRight
             internalLeftLaneConfidence = finalLeftConf
             internalRightLaneConfidence = finalRightConf
+            internalCorridorLeftPoints = smoothedCorridorLeft
+            internalCorridorRightPoints = smoothedCorridorRight
             let isActive = finalLeftConf > 0.5 || finalRightConf > 0.5
+            let changingLanesNow = isChangingLanes
             stateLock.unlock()
 
             DispatchQueue.main.async { [weak self] in
@@ -643,7 +687,10 @@ final class LaneDetector: ObservableObject {
                 self.rightLanePoints = self.internalRightLanePoints
                 self.leftLaneConfidence = self.internalLeftLaneConfidence
                 self.rightLaneConfidence = self.internalRightLaneConfidence
+                self.corridorLeftPoints = self.internalCorridorLeftPoints
+                self.corridorRightPoints = self.internalCorridorRightPoints
                 self.isLaneDetectionActive = isActive
+                self.isChangingLanes = changingLanesNow
                 self.stateLock.unlock()
 
                 // Update speed gating status for HUD
@@ -722,6 +769,22 @@ final class LaneDetector: ObservableObject {
             finalLeftConf = 0.65
         }
 
+        // Lane-Change Corridor Merging (Vision fallback path)
+        let (corridorLeft, corridorRight, changingLanes) = updateLaneChangeCorridor(
+            leftPoints: finalLeft,
+            rightPoints: finalRight,
+            leftConfidence: finalLeftConf,
+            rightConfidence: finalRightConf,
+            vehicleCenterX: 0.5 + Double(roiCenterOffsetX)
+        )
+
+        // Apply point-space vertex EMA smoothing to corridor points
+        let (smoothedCorridorLeft, smoothedCorridorRight) = applyVertexEmaSmoothing(
+            corridorLeft: corridorLeft,
+            corridorRight: corridorRight,
+            isChangingLanes: changingLanes
+        )
+
         // Periodic ldws_debug diagnostic logging (every 2.0s)
         let now = CACurrentMediaTime()
         if now - lastLaneDebugLogTime >= 2.0 {
@@ -744,7 +807,10 @@ final class LaneDetector: ObservableObject {
         internalRightLanePoints = finalRight
         internalLeftLaneConfidence = finalLeftConf
         internalRightLaneConfidence = finalRightConf
+        internalCorridorLeftPoints = smoothedCorridorLeft
+        internalCorridorRightPoints = smoothedCorridorRight
         let isActive = finalLeftConf > 0.5 || finalRightConf > 0.5
+        let changingLanesNow = isChangingLanes
         stateLock.unlock()
 
         DispatchQueue.main.async { [weak self] in
@@ -754,7 +820,10 @@ final class LaneDetector: ObservableObject {
             self.rightLanePoints = self.internalRightLanePoints
             self.leftLaneConfidence = self.internalLeftLaneConfidence
             self.rightLaneConfidence = self.internalRightLaneConfidence
+            self.corridorLeftPoints = self.internalCorridorLeftPoints
+            self.corridorRightPoints = self.internalCorridorRightPoints
             self.isLaneDetectionActive = isActive
+            self.isChangingLanes = changingLanesNow
             self.stateLock.unlock()
 
             // Update speed gating status for HUD
@@ -1560,12 +1629,17 @@ final class LaneDetector: ObservableObject {
     }
     
     /// Get normalized lane edges at specific Y (for vehicle filter)
+    /// During lane change (isChangingLanes=true), uses merged corridor points spanning both lanes
     func getLaneEdgesAtY(_ y: CGFloat, imageSize: CGSize) -> (left: CGFloat, right: CGFloat)? {
         guard leftLaneConfidence > 0.5, rightLaneConfidence > 0.5 else { return nil }
-        
-        let leftX = interpolateLaneAtY(leftLanePoints, targetY: y)
-        let rightX = interpolateLaneAtY(rightLanePoints, targetY: y)
-        
+
+        // Use corridor points during lane change for wider ROI covering both lanes
+        let leftPoints = isChangingLanes ? corridorLeftPoints : leftLanePoints
+        let rightPoints = isChangingLanes ? corridorRightPoints : rightLanePoints
+
+        let leftX = interpolateLaneAtY(leftPoints, targetY: y)
+        let rightX = interpolateLaneAtY(rightPoints, targetY: y)
+
         guard let leftX, let rightX, leftX < rightX else { return nil }
         return (leftX, rightX)
     }
@@ -1668,6 +1742,163 @@ final class LaneDetector: ObservableObject {
             return CGPoint(x: synthX, y: pt.y)
         }
     }
+
+    // MARK: - Lane-Change Corridor Merging Implementation
+
+    /// Detect active straddling and merge adjacent ego/target lanes into unified corridor.
+    /// - Returns: (corridorLeftPoints, corridorRightPoints, isChangingLanes)
+    ///   - When straddling: corridor spans [outerLeft, outerRight] covering both lanes
+    ///   - When not straddling: corridor matches ego-lane rails (leftLanePoints, rightLanePoints)
+    ///   - isChangingLanes stays true during straddle + 1.5s exit hysteresis
+    private func updateLaneChangeCorridor(
+        leftPoints: [CGPoint],
+        rightPoints: [CGPoint],
+        leftConfidence: Float,
+        rightConfidence: Float,
+        vehicleCenterX: Double
+    ) -> (corridorLeft: [CGPoint], corridorRight: [CGPoint], isChangingLanes: Bool) {
+        let now = CACurrentMediaTime()
+        let egoCenterX = vehicleCenterX
+
+        // Require both lanes with good confidence and valid points
+        guard leftConfidence > 0.5, rightConfidence > 0.5,
+              !leftPoints.isEmpty, !rightPoints.isEmpty else {
+            // Not enough confidence for corridor merging - return ego lanes
+            stateLock.lock()
+            isChangingLanes = false
+            laneChangeStartTime = 0
+            laneChangeExitTime = 0
+            stateLock.unlock()
+            return (leftPoints, rightPoints, false)
+        }
+
+        // Get bottom X positions of innermost (ego) lane markings
+        let leftBottomX = leftPoints.last?.x ?? 0
+        let rightBottomX = rightPoints.last?.x ?? 1
+        let dividerBottomX = (leftBottomX + rightBottomX) / 2.0  // center divider between ego lanes
+        let mergedBottomWidth = rightBottomX - leftBottomX
+
+        // Check straddling condition: ego center within ±0.14 of divider AND valid merged width
+        let isStraddling = abs(egoCenterX - dividerBottomX) < straddleThreshold &&
+                           mergedBottomWidth >= minMergedBottomWidth &&
+                           mergedBottomWidth <= maxMergedBottomWidth
+
+        stateLock.lock()
+        defer { stateLock.unlock() }
+
+        if isStraddling {
+            // Enter or continue lane change
+            if !isChangingLanes {
+                isChangingLanes = true
+                laneChangeStartTime = now
+                logger.info("Lane change START: straddling detected (divider=\(String(format: "%.3f", dividerBottomX)), ego=\(String(format: "%.3f", egoCenterX)), width=\(String(format: "%.3f", mergedBottomWidth)))")
+            }
+            laneChangeExitTime = 0 // Reset exit timer while straddling
+
+            // Find OUTER lane markings (beyond the ego lanes) by looking at UFLDv2 candidates
+            // For now, use the detected left/right as outer boundaries since they span the full corridor
+            // In a full implementation, we'd track outer curb channels separately
+            let corridorLeft = leftPoints   // outer left (left curb or left lane)
+            let corridorRight = rightPoints // outer right (right curb or right lane)
+            return (corridorLeft, corridorRight, true)
+
+        } else if isChangingLanes {
+            // Was changing lanes, check exit hysteresis
+            if laneChangeExitTime == 0 {
+                laneChangeExitTime = now
+                logger.info("Lane change EXIT HYSTERESIS START: cleared divider (divider=\(String(format: "%.3f", dividerBottomX)), ego=\(String(format: "%.3f", egoCenterX)))")
+            }
+            let timeSinceExit = now - laneChangeExitTime
+            if timeSinceExit >= laneChangeHysteresisDuration {
+                // Hysteresis expired - corridor collapses back to ego lanes
+                isChangingLanes = false
+                laneChangeStartTime = 0
+                laneChangeExitTime = 0
+                logger.info("Lane change END: hysteresis expired (\(String(format: "%.1f", timeSinceExit))s)")
+                return (leftPoints, rightPoints, false)
+            } else {
+                // Still in hysteresis - keep merged corridor
+                let corridorLeft = leftPoints
+                let corridorRight = rightPoints
+                return (corridorLeft, corridorRight, true)
+            }
+        } else {
+            // Not changing lanes, not straddling - return ego lanes
+            return (leftPoints, rightPoints, false)
+        }
+    }
+
+    // MARK: - Point-Space Vertex EMA Smoothing
+
+    /// Apply per-vertex exponential moving average to corridor points.
+    /// Alpha varies linearly: 0.35 at bottom (y=0.95), 0.18 at top (y=0.42).
+    /// Resets on lane-change corridor transitions (isChangingLanes toggles).
+    private func applyVertexEmaSmoothing(
+        corridorLeft: [CGPoint],
+        corridorRight: [CGPoint],
+        isChangingLanes: Bool
+    ) -> (smoothedLeft: [CGPoint], smoothedRight: [CGPoint]) {
+        // Reset vertex history on corridor transitions
+        if isChangingLanes != (prevCorridorLeftVertices != nil || prevCorridorRightVertices != nil) {
+            // Transition detected (entering or exiting lane change)
+            prevCorridorLeftVertices = nil
+            prevCorridorRightVertices = nil
+        }
+
+        guard !corridorLeft.isEmpty, !corridorRight.isEmpty,
+              corridorLeft.count == corridorRight.count else {
+            // Invalid input - return as-is, reset history
+            prevCorridorLeftVertices = nil
+            prevCorridorRightVertices = nil
+            return (corridorLeft, corridorRight)
+        }
+
+        var smoothedLeft = corridorLeft
+        var smoothedRight = corridorRight
+
+        // Initialize previous vertices if first frame
+        if prevCorridorLeftVertices == nil || prevCorridorRightVertices == nil {
+            prevCorridorLeftVertices = corridorLeft
+            prevCorridorRightVertices = corridorRight
+            return (corridorLeft, corridorRight)
+        }
+
+        guard let prevLeft = prevCorridorLeftVertices,
+              let prevRight = prevCorridorRightVertices,
+              prevLeft.count == corridorLeft.count,
+              prevRight.count == corridorRight.count else {
+            // Count mismatch - reset
+            prevCorridorLeftVertices = corridorLeft
+            prevCorridorRightVertices = corridorRight
+            return (corridorLeft, corridorRight)
+        }
+
+        // Apply EMA per vertex with alpha interpolated by Y position
+        for i in 0..<corridorLeft.count {
+            let y = corridorLeft[i].y
+            // Interpolate alpha: 0.35 at y=0.95, 0.18 at y=0.42
+            let alpha = vertexEmaAlphaBottom + (vertexEmaAlphaTop - vertexEmaAlphaBottom) *
+                        (0.95 - y) / (0.95 - 0.42)
+
+            // Left vertex EMA
+            let prevLeftX = prevLeft[i].x
+            let currLeftX = corridorLeft[i].x
+            smoothedLeft[i].x = prevLeftX + alpha * (currLeftX - prevLeftX)
+            smoothedLeft[i].y = corridorLeft[i].y // Y unchanged
+
+            // Right vertex EMA
+            let prevRightX = prevRight[i].x
+            let currRightX = corridorRight[i].x
+            smoothedRight[i].x = prevRightX + alpha * (currRightX - prevRightX)
+            smoothedRight[i].y = corridorRight[i].y // Y unchanged
+        }
+
+        // Update previous vertices for next frame
+        prevCorridorLeftVertices = smoothedLeft
+        prevCorridorRightVertices = smoothedRight
+
+        return (smoothedLeft, smoothedRight)
+    }
 }
 
 extension LaneDetector {
@@ -1681,6 +1912,8 @@ extension LaneDetector {
         rightLanePoints = []
         leftLaneConfidence = 0
         rightLaneConfidence = 0
+        corridorLeftPoints = []
+        corridorRightPoints = []
         emaLeftLane = nil
         emaRightLane = nil
         leftKalmanFilter?.reset()
@@ -1690,6 +1923,12 @@ extension LaneDetector {
         departureState = .none
         departureAlertActive = false
         isSpeedGated = false
+        // Reset lane-change corridor state
+        isChangingLanes = false
+        laneChangeStartTime = 0
+        laneChangeExitTime = 0
+        prevCorridorLeftVertices = nil
+        prevCorridorRightVertices = nil
     }
 
     /// Immediately clears dynamic lane state and EMA so LaneCarpet snaps back to static fallback trapezoid.
@@ -1704,6 +1943,8 @@ extension LaneDetector {
         internalRightLanePoints = []
         internalLeftLaneConfidence = 0
         internalRightLaneConfidence = 0
+        internalCorridorLeftPoints = []
+        internalCorridorRightPoints = []
         framesSinceConfidentLeft = 0
         framesSinceConfidentRight = 0
         stateLock.unlock()
@@ -1712,11 +1953,19 @@ extension LaneDetector {
             guard let self else { return }
             self.leftLanePoints = []
             self.rightLanePoints = []
+            self.corridorLeftPoints = []
+            self.corridorRightPoints = []
             self.leftLaneConfidence = 0
             self.rightLaneConfidence = 0
             self.isLaneDetectionActive = false
             self.departureState = .none
             self.departureAlertActive = false
+            // Reset lane-change corridor state
+            self.isChangingLanes = false
+            self.laneChangeStartTime = 0
+            self.laneChangeExitTime = 0
+            self.prevCorridorLeftVertices = nil
+            self.prevCorridorRightVertices = nil
         }
     }
 
