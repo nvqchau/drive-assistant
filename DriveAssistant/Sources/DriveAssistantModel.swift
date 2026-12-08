@@ -938,13 +938,20 @@ final class DriveAssistantModel: ObservableObject {
         // We're in low light with valid brightness
         lowLightEndTime = nil  // Reset re-arm timer
 
-        // Start persistence timer on first low-light frame
+        // Reset persistence timer if speed gate not met (stationary or < 15 km/h)
+        // This ensures the 3s timer only counts while driving >= 15 km/h in low light
+        if !speedGate {
+            lowLightStartTime = nil
+            return
+        }
+
+        // Start persistence timer on first low-light frame at speed >= 15 km/h
         if lowLightStartTime == nil {
             lowLightStartTime = now
             return
         }
 
-        // Check if low light has persisted for required duration
+        // Check if low light has persisted for required duration at speed >= 15 km/h
         let persistenceMet = now - lowLightStartTime! >= headlightReminderPersistence
 
         // Check re-arm: if previously triggered, need 30s of daylight before re-arming

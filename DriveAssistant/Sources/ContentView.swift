@@ -807,6 +807,12 @@ struct ContentView: View {
                             .transition(.opacity.combined(with: .move(edge: .top)))
                         }
 
+                        // Headlight Reminder Pill
+                        if model.isHeadlightReminderActive {
+                            HeadlightReminderPill(usesVietnamese: model.usesVietnamese, glassEnabled: model.glassHUD)
+                                .transition(.opacity.combined(with: .move(edge: .top)))
+                        }
+
                         ThermalBadge(state: model.camera.thermalState)
                     }
 
@@ -1915,5 +1921,35 @@ private struct SpeedCameraHUDPill: View {
             onPin()
         }
         .animation(.spring(response: 0.3, dampingFraction: 0.8), value: isPinned)
+    }
+}
+
+// MARK: - Headlight Reminder Pill
+private struct HeadlightReminderPill: View {
+    let usesVietnamese: Bool
+    let glassEnabled: Bool
+
+    private var label: String { usesVietnamese ? "Bật đèn chiếu sáng" : "Turn on headlights" }
+    private var iconColor: Color { .orange }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "headlight.low.beam.fill")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundColor(iconColor)
+
+            Text(label)
+                .font(.system(size: 12, weight: .bold, design: .rounded))
+                .foregroundColor(.white)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .glassCapsule(enabled: glassEnabled, nightDim: false)
+        .background(
+            // Background view to provide a UIView with accessibility identifier for UI testing
+            Color.clear
+                .accessibilityIdentifier("headlight_reminder_pill")
+                .accessibilityLabel(label)
+        )
     }
 }
