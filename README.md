@@ -114,6 +114,7 @@
 - **Top-center:** Completely unobstructed (timestamp moved to bottom-right).
 - **Top-right:** Consolidated **RuleWeatherPill** — GPS antenna icon → Divider → 2-line TT38 stack (Line 1: `TT38 • MIN Xm`, Line 2: tappable context-aware road-type toggle — e.g., `Khu dân cư • 2 chiều • 50/80` residential, `Cao tốc • Đôi • 60/90` expressway, `2 chiều • 50/80` normal) → Divider → LDWS indicator (cyan/orange/red/gray) → Divider → Weather button (`sun.max.fill` / `cloud.rain.fill`, localized, cycles Auto/Dry/Wet).
 - **Bottom-left:** Distance card (progress bar, state text, calibration status).
+- **Lead vehicle target:** Perspective floor bars directly beneath the locked vehicle's rear bumper — 3 stacked trapezoidal bars that dynamically shift color with alert state: **normal** (top dimmed, bottom 2 emerald), **warning** (bottom 2 amber), **critical** (all 3 red with subtle pulse). Projects gap awareness into peripheral vision without looking away from the road.
 - **Bottom-right:** `VStack(alignment: .trailing)` — live `dd/MM/yyyy HH:mm:ss` timestamp capsule (11 pt monospaced) above 3 circular action buttons: Screenshot (`camera.fill`), Eco Black HUD toggle (`leaf.fill`/`flame.fill`), Settings (`gearshape.fill`).
 - **Display Theme:** Auto (3-tier: camera luminance → GPS astronomical sunrise/sunset → clock fallback), Day, Night.
 - **HUD Mirror Mode:** Vertically flips the view for windshield reflection; sets screen brightness to maximum, restores on exit.
@@ -242,7 +243,7 @@ xcodebuild test \
 ---
 
 ### Testing & Code Coverage
-- **139 unit tests** across 10 suites: `BusinessLogicCoverageTests`, `ByteTrackerTests`, `ConcurrencyTests`, `FCWAndStopAndGoTests`, `LaneAndMotionTests`, `RoadMetadataParsingTests`, `SpeedCameraTests`, `TT38AndTSRPrecedenceTests`, `TrafficSignDetectorProcessObservationsTests`, `VideoReplayTests`, `VisionFixtureTests`.
+- **144 unit tests** across 10 suites: `BusinessLogicCoverageTests`, `ByteTrackerTests`, `ConcurrencyTests`, `FCWAndStopAndGoTests`, `LaneAndMotionTests`, `RoadMetadataParsingTests`, `SpeedCameraTests`, `TT38AndTSRPrecedenceTests`, `TrafficSignDetectorProcessObservationsTests`, `VideoReplayTests`, `VisionFixtureTests`.
 - **Key coverage tests (`BusinessLogicCoverageTests`):**
   - `TC01`: Manual speed sign tap clear → reverts to TT38 statutory
   - `TC02`: 3-tier auto display theme fallback (camera → astronomical → clock)
