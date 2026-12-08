@@ -40,6 +40,7 @@
 		F1A2B3C4D5E6F7A8B9C0D1F0 /* FCWAndStopAndGoTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A2B3C4D5E6F7A8B9C0D1F1 /* FCWAndStopAndGoTests.swift */; };
 		NEW1234567890123456789012 /* ByteTracker.swift in Sources */ = {isa = PBXBuildFile; fileRef = NEW1234567890123456789013 /* ByteTracker.swift */; };
 		NEW1234567890123456789014 /* ByteTrackerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = NEW1234567890123456789015 /* ByteTrackerTests.swift */; };
+		HEADLIGHTREM000000000000000001 /* HeadlightReminderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = HEADLIGHTREM000000000000000002 /* HeadlightReminderTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -86,6 +87,7 @@
 		F1A2B3C4D5E6F7A8B9C0D1F1 /* FCWAndStopAndGoTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveAssistantTests/FCWAndStopAndGoTests.swift; sourceTree = SOURCE_ROOT; };
 		NEW1234567890123456789013 /* ByteTracker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveAssistant/Sources/ByteTracker.swift; sourceTree = SOURCE_ROOT; };
 		NEW1234567890123456789015 /* ByteTrackerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveAssistantTests/ByteTrackerTests.swift; sourceTree = SOURCE_ROOT; };
+		HEADLIGHTREM000000000000000002 /* HeadlightReminderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveAssistantTests/HeadlightReminderTests.swift; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -169,6 +171,7 @@
 				ECF3FE2FE2C533E3DC6FBF77 /* BusinessLogicCoverageTests.swift */,
 				6FB61FF6DCB9424897D9B54F0F1422C2 /* SpeedCameraTests.swift */,
 				NEW1234567890123456789015 /* ByteTrackerTests.swift */,
+				HEADLIGHTREM000000000000000002 /* HeadlightReminderTests.swift */,
 			);
 			name = DriveAssistantTests;
 			sourceTree = "<group>";
@@ -303,6 +306,7 @@
 			files = (
 				F1A2B3C4D5E6F7A8B9C0D1E4 /* VisionFixtureTests.swift in Sources */,
 				F1A2B3C4D5E6F7A8B9C0D1F0 /* FCWAndStopAndGoTests.swift in Sources */,
+				HEADLIGHTREM000000000000000001 /* HeadlightReminderTests.swift in Sources */,
 				00000000000000000000005A /* TT38AndTSRPrecedenceTests.swift in Sources */,
 				00000000000000000000005B /* RoadMetadataParsingTests.swift in Sources */,
 				00000000000000000000005C /* LaneAndMotionTests.swift in Sources */,

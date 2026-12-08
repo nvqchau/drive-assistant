@@ -92,6 +92,9 @@ final class DriveAssistantModel: ObservableObject {
     @Published var autoDebugScreenshotEnabled: Bool = true {
         didSet { UserDefaults.standard.set(autoDebugScreenshotEnabled, forKey: "autoDebugScreenshotEnabled") }
     }
+    @Published var headlightReminderEnabled: Bool = true {
+        didSet { UserDefaults.standard.set(headlightReminderEnabled, forKey: "headlightReminderEnabled") }
+    }
     // Track last advisory alert key for cooldown
     private var lastAdvisoryAlertKey: String? = nil
     private var lastAdvisoryAlertTime: TimeInterval = 0
@@ -197,6 +200,14 @@ final class DriveAssistantModel: ObservableObject {
     private var lastStopAndGoAlertTime: TimeInterval = 0
     private let stopAndGoAlertCooldown: TimeInterval = 8.0  // prevent re-trigger within same stop
 
+    // Headlight reminder state machine
+    @Published var isHeadlightReminderActive: Bool = false
+    internal var headlightReminderArmed = true  // starts armed; disarms after trigger until re-arm
+    internal var lowLightStartTime: TimeInterval?
+    internal var lowLightEndTime: TimeInterval?
+    internal let headlightReminderPersistence: TimeInterval = 3.0  // seconds of persistent low-light
+    internal let headlightReminderReArmDelay: TimeInterval = 30.0  // seconds of daylight before re-arm
+
     // Speed camera alert cooldown (per camera ID, 60s)
     private var lastSpeedCameraAlert: [String: TimeInterval] = [:]
     private let speedCameraAlertCooldown: TimeInterval = 60.0
@@ -298,6 +309,7 @@ final class DriveAssistantModel: ObservableObject {
         enableLaneDetection = defaults.object(forKey: "enableLaneDetection") as? Bool ?? true
         ldwsMinSpeedKmh = defaults.object(forKey: "ldwsMinSpeedKmh") as? Double ?? 50.0
         stopAndGoAlertEnabled = defaults.object(forKey: "stopAndGoAlertEnabled") as? Bool ?? true
+        headlightReminderEnabled = defaults.object(forKey: "headlightReminderEnabled") as? Bool ?? true
         // Traffic Sign Recognition (TSR)
         enableSpeedSignRecognition = defaults.object(forKey: "enableSpeedSignRecognition") as? Bool ?? true
         overspeedToleranceKmh = defaults.object(forKey: "overspeedToleranceKmh") as? Double ?? 3.0
@@ -481,6 +493,15 @@ final class DriveAssistantModel: ObservableObject {
                 if active {
                     self?.alerts.playLaneDepartureAlert(speak: self?.voiceAlertsEnabled ?? false)
                 }
+            }
+            .store(in: &cancellables)
+
+        // Headlight reminder - subscribe to camera low-light state
+        camera.$isLowLightScene
+            .combineLatest(camera.$hasValidCameraBrightness)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] isLowLight, hasValidBrightness in
+                self?.updateHeadlightReminder(isLowLightScene: isLowLight, hasValidCameraBrightness: hasValidBrightness)
             }
             .store(in: &cancellables)
 
@@ -890,6 +911,71 @@ final class DriveAssistantModel: ObservableObject {
             }
         } else {
             departureDetectedStartTime = nil
+        }
+    }
+
+    /// Update headlight reminder state based on camera low-light detection and speed
+    /// - Parameters:
+    ///   - isLowLightScene: Whether camera detects low-light scene
+    ///   - hasValidCameraBrightness: Whether camera has valid brightness data
+    internal func updateHeadlightReminder(isLowLightScene: Bool, hasValidCameraBrightness: Bool) {
+        let now = CACurrentMediaTime()
+        let speedGate = speedKMPH >= 15.0
+        let brightnessGate = hasValidCameraBrightness && isLowLightScene
+
+        // Reset persistence timer when not in low light
+        if !brightnessGate {
+            lowLightStartTime = nil
+            // If we were in low light and now exited, start re-arm timer
+            if lowLightEndTime == nil && !headlightReminderArmed {
+                lowLightEndTime = now
+            }
+            // Check if re-arm delay has passed
+            checkHeadlightReminderReArm()
+            return
+        }
+
+        // We're in low light with valid brightness
+        lowLightEndTime = nil  // Reset re-arm timer
+
+        // Start persistence timer on first low-light frame
+        if lowLightStartTime == nil {
+            lowLightStartTime = now
+            return
+        }
+
+        // Check if low light has persisted for required duration
+        let persistenceMet = now - lowLightStartTime! >= headlightReminderPersistence
+
+        // Check re-arm: if previously triggered, need 30s of daylight before re-arming
+        if !headlightReminderArmed {
+            // Still waiting for re-arm delay after exiting darkness
+            return
+        }
+
+        // All conditions met: feature enabled, speed gate, brightness gate, persistence met, armed
+        guard headlightReminderEnabled, speedGate, persistenceMet else { return }
+
+        // Trigger reminder
+        alerts.playHeadlightReminderAlert(speak: voiceAlertsEnabled)
+        isHeadlightReminderActive = true
+        headlightReminderArmed = false  // disarm until re-arm
+
+        // Auto-hide badge after 3s
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
+            self?.isHeadlightReminderActive = false
+        }
+
+        Task { await diagnostics.record(type: "headlight_reminder_triggered", details: "speedKMPH=\(String(format: "%.1f", speedKMPH))") }
+    }
+
+    /// Call when exiting low light to handle re-arm logic
+    internal func checkHeadlightReminderReArm() {
+        let now = CACurrentMediaTime()
+        // If we have a lowLightEndTime and 30s has passed, re-arm
+        if let endTime = lowLightEndTime, now - endTime >= headlightReminderReArmDelay {
+            headlightReminderArmed = true
+            lowLightEndTime = nil
         }
     }
 

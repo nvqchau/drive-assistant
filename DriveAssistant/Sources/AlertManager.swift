@@ -541,3 +541,70 @@ extension AlertManager {
         playerNode.play()
     }
 }
+
+// MARK: - Headlight Reminder Alert
+extension AlertManager {
+    /// Play gentle ascending chime and Vietnamese voice prompt for headlight reminder.
+    /// - Parameter speak: Whether to speak the Vietnamese prompt
+    func playHeadlightReminderAlert(speak: Bool) {
+        do {
+            // Soft ascending chime: C4 (261.63 Hz) -> E4 (329.63 Hz) -> G4 (392.0 Hz), gentle
+            playHeadlightChime()
+
+            // Light haptic
+            hapticGenerator.notificationOccurred(.success)
+
+            if speak {
+                let utterance = AVSpeechUtterance(string: "Trời tối, vui lòng kiểm tra đèn chiếu sáng")
+                utterance.voice = AVSpeechSynthesisVoice(language: "vi-VN")
+                utterance.rate = 0.48
+                try audioSession.setActive(true, options: .notifyOthersOnDeactivation)
+                synthesizer.speak(utterance)
+            }
+        } catch {
+            print("AlertManager: Headlight reminder alert failed: \(error)")
+        }
+    }
+
+    /// Play soft ascending three-tone chime: C4 (261.63 Hz) -> E4 (329.63 Hz) -> G4 (392.0 Hz)
+    private func playHeadlightChime() {
+        guard ensureEngineRunning() else { return }
+        let sampleRate = audioEngine.mainMixerNode.outputFormat(forBus: 0).sampleRate
+        guard sampleRate > 0 else { return }
+        let noteDuration = 0.15
+        let gap = 0.10
+        let frameCount = AVAudioFrameCount(sampleRate * noteDuration)
+
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1) else { return }
+
+        // Validate format matches player node output format
+        guard format.isEqual(playerNode.outputFormat(forBus: 0)) else {
+            print("AlertManager: Headlight chime format mismatch")
+            return
+        }
+
+        let frequencies = [261.63, 329.63, 392.0] // C4 -> E4 -> G4
+
+        for (index, freq) in frequencies.enumerated() {
+            if let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frameCount) {
+                buffer.frameLength = frameCount
+                let channelData = buffer.floatChannelData?[0]
+                for frame in 0..<Int(frameCount) {
+                    let t = Double(frame) / sampleRate
+                    let envelope = exp(-t * 6.0)  // Gentle decay
+                    let sample = sin(2.0 * .pi * freq * t) * envelope * 0.2
+                    channelData?[frame] = Float(sample)
+                }
+                let delay = Double(index) * (noteDuration + gap)
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                    guard let self, self.ensureEngineRunning() else { return }
+                    self.playerNode.scheduleBuffer(buffer, at: nil, options: .interrupts, completionHandler: nil)
+                    self.playerNode.play()
+                }
+            }
+        }
+
+        // Play first note immediately
+        playerNode.play()
+    }
+}

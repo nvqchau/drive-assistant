@@ -102,6 +102,7 @@ struct SettingsView: View {
                 Section(model.usesVietnamese ? "Cảnh báo" : "Alerts") {
                     Toggle(model.usesVietnamese ? "Cảnh báo bằng giọng nói" : "Voice alerts", isOn: $model.voiceAlertsEnabled)
                     Toggle(model.usesVietnamese ? "Nhắc xe trước di chuyển" : "Stop-and-Go Alert", isOn: $model.stopAndGoAlertEnabled)
+                    Toggle(model.usesVietnamese ? "Nhắc bật đèn khi trời tối" : "Headlight Reminder", isOn: $model.headlightReminderEnabled)
                     Toggle(model.usesVietnamese ? "Nhận diện biển báo tốc độ" : "Speed Sign Recognition", isOn: $model.enableSpeedSignRecognition)
                     Toggle(model.usesVietnamese ? "Cảnh báo camera phạt nguội" : "Speed Camera Alerts", isOn: $model.speedCameraAlertsEnabled)
 
