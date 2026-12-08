@@ -464,8 +464,12 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
 
     /// Test-only helper to simulate leadVehicleTrackID change via Combine publisher
     internal func setLeadVehicleTrackIDForTest(_ id: Int?) {
-        DispatchQueue.main.async {
+        if Thread.isMainThread {
             self.leadVehicleTrackID = id
+        } else {
+            DispatchQueue.main.sync {
+                self.leadVehicleTrackID = id
+            }
         }
     }
 

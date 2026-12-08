@@ -579,8 +579,9 @@ final class LaneDetector: ObservableObject {
 
         // Skip inference if a test injection was recently set (within 300s)
         // Prevents inference loop from overwriting test-injected lane state
+        // Only skip when testInjectionTimestamp > 0 (actual injection occurred), not when reset to 0
         let now = CACurrentMediaTime()
-        if now - testInjectionTimestamp < 300.0 {
+        if testInjectionTimestamp > 0 && now - testInjectionTimestamp < 300.0 {
             return
         }
 

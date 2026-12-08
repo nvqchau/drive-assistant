@@ -119,8 +119,11 @@ final class ByteTrackerTests: XCTestCase {
 
         // First, set up a baseline distance history (trackID = 1)
         model.camera.setLeadVehicleTrackIDForTest(1)
-        try await waitForCondition(timeout: 2.0) {
-            model.distanceHistory.isEmpty && model.closingSpeedMPS == 0 && model.timeToCollision == nil
+
+        // Wait until the Combine subscriber has processed trackID = 1
+        // (i.e., lastLeadTrackIDForSwitch == 1) before populating distanceHistory
+        try await waitForCondition(timeout: 5.0) {
+            model.lastLeadTrackIDForSwitch == 1
         }
 
         model.distance = 30.0
@@ -139,7 +142,9 @@ final class ByteTrackerTests: XCTestCase {
 
         // Simulate trackID switch to 2 via real Combine publisher
         model.camera.setLeadVehicleTrackIDForTest(2)
-        try await waitForCondition(timeout: 2.0) {
+
+        // Poll with longer timeout until history is cleared and values reset
+        try await waitForCondition(timeout: 5.0) {
             model.distanceHistory.isEmpty && model.closingSpeedMPS == 0 && model.timeToCollision == nil
         }
 

@@ -188,7 +188,7 @@ final class DriveAssistantModel: ObservableObject {
     var horizonCalibrationFrames = 0
 
     // ByteTracker lead vehicle track ID for target switch detection
-    private var lastLeadTrackIDForSwitch: Int? = nil
+    internal var lastLeadTrackIDForSwitch: Int? = nil
 
     // Stop-and-Go (Lead Vehicle Departure) state machine
     @Published var isLeadVehicleMovingAlertActive: Bool = false
