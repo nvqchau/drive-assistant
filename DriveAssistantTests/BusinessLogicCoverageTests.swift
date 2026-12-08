@@ -764,12 +764,12 @@ final class BusinessLogicCoverageTests: XCTestCase {
         activeEvent = ADASPopupEvent.resolve(from: testModel)
         XCTAssertEqual(activeEvent, .fcwCritical, "FCW critical + LDW + FMW -> fcwCritical (highest priority)")
 
-        // 6. FCW Warning (should also trigger fcwCritical badge)
+        // 6. FCW Warning (no popup for .warning; only .critical triggers FCW badge)
         testModel.alertState = .warning
         testModel.laneDetector.setTestDepartureState(.none, alertActive: false)
         testModel.isLeadVehicleMovingAlertActive = false
         activeEvent = ADASPopupEvent.resolve(from: testModel)
-        XCTAssertEqual(activeEvent, .fcwCritical, "FCW warning -> fcwCritical")
+        XCTAssertEqual(activeEvent, .none, "FCW warning -> none (no popup for warning)")
 
         // 7. FCW normal with LDW only -> LDW
         testModel.alertState = .normal

@@ -33,7 +33,7 @@ internal enum ADASPopupEvent: Equatable, Comparable {
     /// - Returns: The highest priority event, or .none if none active.
     @MainActor
     internal static func resolve(from model: DriveAssistantModel) -> ADASPopupEvent {
-        if model.alertState == .critical || model.alertState == .warning {
+        if model.alertState == .critical {
             return .fcwCritical
         }
         if model.laneDetector.departureAlertActive {
