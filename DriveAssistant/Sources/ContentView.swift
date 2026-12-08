@@ -17,6 +17,20 @@ internal struct DistanceFloorBarGeometry {
     private static let topWidthRatio: CGFloat = 0.72
     private static let bottomWidthRatio: CGFloat = 0.90
 
+    /// Returns which bars should glow for a given alert state.
+    /// - Returns: Array of 3 bools (barIndex 0=top, 1=middle, 2=bottom).
+    ///   - `.normal`: `[false, true, true]` (top dimmed, bottom 2 glowing)
+    ///   - `.warning`: `[false, true, true]` (top dimmed, bottom 2 glowing)
+    ///   - `.critical`: `[true, true, true]` (all 3 glowing)
+    internal static func activeBarStates(for alertState: ADASAlertState) -> [Bool] {
+        switch alertState {
+        case .normal, .warning:
+            return [false, true, true]
+        case .critical:
+            return [true, true, true]
+        }
+    }
+
     /// Computes screen-space rectangles for 3 perspective floor bars below a vehicle rect.
     /// - Parameters:
     ///   - vehicleRect: The vehicle's screen-space bounding rect (from `screenRect(forVisionBox:in:)`).
@@ -1452,20 +1466,15 @@ private struct DistanceFloorBars: View {
     let isCriticalPulse: Bool
     @State private var criticalPulse = false
 
-    private var barViews: [AnyView] {
+    var body: some View {
         let barRects = DistanceFloorBarGeometry.barRects(forVehicleRect: vehicleRect, in: canvasSize)
-        return barRects.enumerated().map { index, rect in
-            let shouldGlow: Bool
-            switch alertState {
-            case .normal:
-                shouldGlow = index >= 1
-            case .warning:
-                shouldGlow = index >= 1
-            case .critical:
-                shouldGlow = true
-            }
-            let opacity: CGFloat = shouldGlow ? 1.0 : 0.35
-            return AnyView(
+        let activeStates = DistanceFloorBarGeometry.activeBarStates(for: alertState)
+
+        ZStack {
+            ForEach(Array(barRects.enumerated()), id: \.offset) { index, rect in
+                let shouldGlow = activeStates[index]
+                let opacity: CGFloat = shouldGlow ? 1.0 : 0.35
+
                 Rectangle()
                     .fill(barColor.opacity(opacity))
                     .frame(width: rect.width, height: rect.height)
@@ -1478,14 +1487,6 @@ private struct DistanceFloorBars: View {
                         : .default,
                         value: criticalPulse
                     )
-            )
-        }
-    }
-
-    var body: some View {
-        ZStack {
-            ForEach(0..<barViews.count, id: \.self) { index in
-                barViews[index]
             }
         }
         .onAppear {

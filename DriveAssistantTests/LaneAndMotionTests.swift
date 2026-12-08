@@ -2279,6 +2279,7 @@ extension LaneAndMotionTests {
     /// - 3 bars stacked downward (bar0.minY < bar1.minY < bar2.minY)
     /// - Perspective widening (bar0.width < bar1.width < bar2.width)
     /// - Screen-bounds clamping (all rects inside canvas)
+    /// Also verifies `activeBarStates(for:)` returns correct glow states per alertState.
     func testDistanceFloorBarGeometry_OrderingWideningAndClamping() {
         let canvasSize = CGSize(width: 932, height: 430)  // iPhone 12 Pro Max landscape
         let vehicleRect = CGRect(x: 366, y: 180, width: 200, height: 100)  // centered, bumper at y=280
@@ -2320,6 +2321,19 @@ extension LaneAndMotionTests {
         let expectedBottomWidth = vehicleRect.width * 0.90
         XCTAssertEqual(barRects[0].width, expectedTopWidth, accuracy: 1.0, "bar0 width ~72% of vehicle width")
         XCTAssertEqual(barRects[2].width, expectedBottomWidth, accuracy: 1.0, "bar2 width ~90% of vehicle width")
+
+        // --- activeBarStates assertions ---
+        // .normal: top dimmed, bottom 2 glowing -> [false, true, true]
+        let normalStates = DistanceFloorBarGeometry.activeBarStates(for: .normal)
+        XCTAssertEqual(normalStates, [false, true, true], ".normal: top bar dimmed, bottom 2 glowing")
+
+        // .warning: same as .normal -> [false, true, true]
+        let warningStates = DistanceFloorBarGeometry.activeBarStates(for: .warning)
+        XCTAssertEqual(warningStates, [false, true, true], ".warning: top bar dimmed, bottom 2 glowing")
+
+        // .critical: all 3 glowing -> [true, true, true]
+        let criticalStates = DistanceFloorBarGeometry.activeBarStates(for: .critical)
+        XCTAssertEqual(criticalStates, [true, true, true], ".critical: all 3 bars glowing")
     }
 
     /// Verify clamping when vehicle is near screen edges.
