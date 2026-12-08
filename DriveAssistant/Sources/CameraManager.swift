@@ -105,6 +105,7 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
     private let replayTargetFPS: TimeInterval = 1.0 / 15.0
     private var lastReplayFrameTime: TimeInterval = 0
     private var temporaryReplayURL: URL?
+    private var hasExtractedReplayFrame = false
 
     // Camera brightness sampling (every ~1.5s)
     private var lastBrightnessSampleTime: TimeInterval = 0
@@ -374,6 +375,7 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
         ]
         let output = AVPlayerItemVideoOutput(pixelBufferAttributes: pixelBufferAttributes)
+        output.requestNotificationOfMediaDataChange(withAdvanceInterval: replayTargetFPS)
         playerItem.add(output)
         self.videoOutput = output
 
@@ -433,6 +435,7 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         replayPlayer = nil
         replayPlayerItem = nil
         videoOutput = nil
+        hasExtractedReplayFrame = false
 
         if let tempURL = temporaryReplayURL {
             try? FileManager.default.removeItem(at: tempURL)
@@ -477,18 +480,31 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         // (software H.264 decode on headless CI can lag hostTime behind player time)
         let hostItemTime = videoOutput.itemTime(forHostTime: CACurrentMediaTime())
         var itemTime = hostItemTime
+        var pixelBuffer: CVPixelBuffer?
+
         if !videoOutput.hasNewPixelBuffer(forItemTime: hostItemTime) {
             let playerItemTime = playerItem.currentTime()
             if videoOutput.hasNewPixelBuffer(forItemTime: playerItemTime) {
                 itemTime = playerItemTime
+                pixelBuffer = videoOutput.copyPixelBuffer(forItemTime: itemTime, itemTimeForDisplay: nil)
+            } else if !hasExtractedReplayFrame {
+                // On busy headless CI, synthetic MP4 loops to .zero before software H.264 delivers a new buffer.
+                // Probe CMTime.zero once to extract the first frame after loop.
+                if videoOutput.hasNewPixelBuffer(forItemTime: .zero) {
+                    itemTime = .zero
+                    pixelBuffer = videoOutput.copyPixelBuffer(forItemTime: .zero, itemTimeForDisplay: nil)
+                    hasExtractedReplayFrame = true
+                }
             }
+        } else {
+            pixelBuffer = videoOutput.copyPixelBuffer(forItemTime: itemTime, itemTimeForDisplay: nil)
         }
-        guard videoOutput.hasNewPixelBuffer(forItemTime: itemTime),
-              let pixelBuffer = videoOutput.copyPixelBuffer(forItemTime: itemTime, itemTimeForDisplay: nil) else { return }
+
+        guard let finalPixelBuffer = pixelBuffer else { return }
 
         lastReplayFrameTime = now
 
-        let frameSize = CGSize(width: CVPixelBufferGetWidth(pixelBuffer), height: CVPixelBufferGetHeight(pixelBuffer))
+        let frameSize = CGSize(width: CVPixelBufferGetWidth(finalPixelBuffer), height: CVPixelBufferGetHeight(finalPixelBuffer))
         if cameraFrameSize != frameSize {
             DispatchQueue.main.async { [weak self] in
                 self?.cameraFrameSize = frameSize
@@ -496,7 +512,7 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         }
 
         frameLock.lock()
-        latestFramePixelBuffer = pixelBuffer
+        latestFramePixelBuffer = finalPixelBuffer
         frameLock.unlock()
 
         let thermal = thermalStateForInference()
@@ -510,7 +526,7 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
                 runLaneDetector = true
             }
             if runLaneDetector {
-                laneDetector?.processFrame(pixelBuffer: pixelBuffer, speedKMPH: currentSpeedKMPH)
+                laneDetector?.processFrame(pixelBuffer: finalPixelBuffer, speedKMPH: currentSpeedKMPH)
             }
         }
 
@@ -524,13 +540,13 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
                 }
                 self?.recordInferenceDuration(CACurrentMediaTime() - inferenceStart)
                 // Use .up orientation for desk replay videos so they're never upside-down
-                self?.handle(request: request, pixelBuffer: pixelBuffer, orientation: .up)
+                self?.handle(request: request, pixelBuffer: finalPixelBuffer, orientation: .up)
             }
             request.imageCropAndScaleOption = .scaleFill
             request.regionOfInterest = CGRect(x: 0, y: 0, width: 1, height: 1)
             // Use .up orientation for desk replay videos
             do {
-                try VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: .up).perform([request])
+                try VNImageRequestHandler(cvPixelBuffer: finalPixelBuffer, orientation: .up).perform([request])
             } catch {
                 logger.error("Vision handler failed: \(error.localizedDescription, privacy: .public)")
             }
