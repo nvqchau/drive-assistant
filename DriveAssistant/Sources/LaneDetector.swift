@@ -2009,6 +2009,8 @@ extension LaneDetector {
         internalCorridorRightPoints = []
         framesSinceConfidentLeft = 0
         framesSinceConfidentRight = 0
+        // Reset test injection timestamp so detectLanes doesn't skip inference on stale test state
+        testInjectionTimestamp = 0
         stateLock.unlock()
 
         DispatchQueue.main.async { [weak self] in
