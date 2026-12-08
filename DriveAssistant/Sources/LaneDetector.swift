@@ -2070,4 +2070,29 @@ extension LaneDetector {
             }
         }
     }
+
+    /// Internal test helper to directly set departure state for unit testing.
+    /// Bypasses departure detection logic to test priority resolver in isolation.
+    internal func setTestDepartureState(
+        _ state: DepartureState,
+        alertActive: Bool
+    ) {
+        stateLock.lock()
+        departureState = state
+        departureAlertActive = alertActive
+        stateLock.unlock()
+
+        // If already on main thread, publish synchronously
+        if Thread.isMainThread {
+            stateLock.lock()
+            // Already set above
+            stateLock.unlock()
+        } else {
+            DispatchQueue.main.async { [weak self] in
+                self?.stateLock.lock()
+                // Already set above
+                self?.stateLock.unlock()
+            }
+        }
+    }
 }

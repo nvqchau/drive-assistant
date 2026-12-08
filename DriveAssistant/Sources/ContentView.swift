@@ -5,6 +5,113 @@ import Photos
 import SwiftUI
 import UIKit
 
+// MARK: - ADAS Popup Event Priority Resolver (Testable)
+
+/// Internal event type for HUD popup badges with explicit priority ordering.
+/// Priority: FCW Critical > LDW Departure > FMW Stop-and-Go
+internal enum ADASPopupEvent: Equatable, Comparable {
+    case fcwCritical
+    case ldwDepartureLeft
+    case ldwDepartureRight
+    case fmwStopAndGo
+    case none
+
+    var priority: Int {
+        switch self {
+        case .fcwCritical: return 3
+        case .ldwDepartureLeft, .ldwDepartureRight: return 2
+        case .fmwStopAndGo: return 1
+        case .none: return 0
+        }
+    }
+
+    static func < (lhs: ADASPopupEvent, rhs: ADASPopupEvent) -> Bool {
+        lhs.priority < rhs.priority
+    }
+
+    /// Resolves the highest-priority active event from model state.
+    /// - Returns: The highest priority event, or .none if none active.
+    @MainActor
+    internal static func resolve(from model: DriveAssistantModel) -> ADASPopupEvent {
+        if model.alertState == .critical || model.alertState == .warning {
+            return .fcwCritical
+        }
+        if model.laneDetector.departureAlertActive {
+            switch model.laneDetector.departureState {
+            case .driftingLeft: return .ldwDepartureLeft
+            case .driftingRight: return .ldwDepartureRight
+            case .none: return .ldwDepartureLeft // fallback
+            }
+        }
+        if model.isLeadVehicleMovingAlertActive {
+            return .fmwStopAndGo
+        }
+        return .none
+    }
+
+    /// Localized badge title for the event.
+    func badgeTitle(usesVietnamese: Bool) -> String {
+        switch self {
+        case .fcwCritical:
+            return usesVietnamese ? "PHANH GẤP" : "FCW"
+        case .ldwDepartureLeft:
+            return usesVietnamese ? "LỆCH TRÁI" : "LDW LEFT"
+        case .ldwDepartureRight:
+            return usesVietnamese ? "LỆCH PHẢI" : "LDW RIGHT"
+        case .fmwStopAndGo:
+            return usesVietnamese ? "XE TRƯỚC DI CHUYỂN" : "FMW"
+        case .none:
+            return ""
+        }
+    }
+
+    /// Localized badge subtitle for the event.
+    func badgeSubtitle(usesVietnamese: Bool) -> String {
+        switch self {
+        case .fcwCritical:
+            return usesVietnamese ? "CẢNH BÁO VA CHẠM" : "CRITICAL FCW"
+        case .ldwDepartureLeft:
+            return usesVietnamese ? "CẢNH BÁO LỆCH LÀN TRÁI" : "LEFT LANE DEPARTURE"
+        case .ldwDepartureRight:
+            return usesVietnamese ? "CẢNH BÁO LỆCH LÀN PHẢI" : "RIGHT LANE DEPARTURE"
+        case .fmwStopAndGo:
+            return usesVietnamese ? "XE PHÍA TRƯỚC ĐÃ KHỞI HÀNH" : "LEAD VEHICLE MOVING"
+        case .none:
+            return ""
+        }
+    }
+
+    /// System image name for the badge icon.
+    var systemImageName: String {
+        switch self {
+        case .fcwCritical: return "exclamationmark.triangle.fill"
+        case .ldwDepartureLeft, .ldwDepartureRight: return "car.side"
+        case .fmwStopAndGo: return "chevron.up.2"
+        case .none: return ""
+        }
+    }
+
+    /// Badge background color (high contrast).
+    var badgeColor: Color {
+        switch self {
+        case .fcwCritical: return Color(red: 1.0, green: 0.09, blue: 0.267) // Red
+        case .ldwDepartureLeft, .ldwDepartureRight: return Color(red: 1.0, green: 0.5, blue: 0.0) // Orange-red
+        case .fmwStopAndGo: return Color(red: 0.0, green: 0.902, blue: 0.463) // Emerald
+        case .none: return .clear
+        }
+    }
+
+    /// Badge glow color (lighter variant for glow effect).
+    var glowColor: Color {
+        switch self {
+        case .fcwCritical: return Color(red: 1.0, green: 0.3, blue: 0.4)
+        case .ldwDepartureLeft, .ldwDepartureRight: return Color(red: 1.0, green: 0.65, blue: 0.1)
+        case .fmwStopAndGo: return Color(red: 0.2, green: 1.0, blue: 0.5)
+        case .none: return .clear
+        }
+    }
+}
+
 // MARK: - Distance Floor Bar Geometry Helper (Testable)
 
 /// Extracts the floor bar geometry math from VehicleTargetOverlay for unit testing.
@@ -523,6 +630,17 @@ struct ContentView: View {
                 }
 
                 hud
+            }
+            .overlay(alignment: .bottom) {
+                // Dynamic ADAS event popup badge (lower-center safe zone)
+                ADASEventPopupBadge(
+                    model: model,
+                    usesVietnamese: model.usesVietnamese,
+                    ecoBlackHUD: model.ecoBlackHUD,
+                    hudMirrorMode: model.hudMirrorMode
+                )
+                .padding(.bottom, 140) // Above DistanceCard & action buttons
+                .allowsHitTesting(false)
             }
         }
         .background(isCapturingScreenshot ? Color.clear : Color.black)
@@ -1511,6 +1629,59 @@ private struct ThermalBadge: View {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
                 .background(Color.black.opacity(0.55), in: Capsule())
+        }
+    }
+}
+
+/// Dynamic pop-up event badge for ADAS alerts (FCW, LDW, FMW/Stop-and-Go).
+/// Renders in lower-center HUD safe zone with smooth scale+opacity transition.
+/// Respects priority: FCW Critical > LDW Departure > FMW Stop-and-Go.
+internal struct ADASEventPopupBadge: View {
+    @ObservedObject var model: DriveAssistantModel
+    let usesVietnamese: Bool
+    let ecoBlackHUD: Bool
+    let hudMirrorMode: Bool
+
+    private var activeEvent: ADASPopupEvent {
+        ADASPopupEvent.resolve(from: model)
+    }
+
+    var body: some View {
+        if activeEvent != .none {
+            VStack(spacing: 6) {
+                // Icon
+                Image(systemName: activeEvent.systemImageName)
+                    .font(.system(size: 36, weight: .bold))
+                    .foregroundColor(.white)
+                    .shadow(color: activeEvent.glowColor, radius: 8)
+
+                // Title
+                Text(activeEvent.badgeTitle(usesVietnamese: usesVietnamese))
+                    .font(.system(size: 18, weight: .black, design: .rounded))
+                    .foregroundColor(.white)
+                    .shadow(color: .black.opacity(0.6), radius: 2)
+
+                // Subtitle
+                Text(activeEvent.badgeSubtitle(usesVietnamese: usesVietnamese))
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .foregroundColor(.white.opacity(0.9))
+                    .shadow(color: .black.opacity(0.5), radius: 1)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 14)
+            .background(
+                ZStack {
+                    Capsule()
+                        .fill(activeEvent.badgeColor.opacity(0.95))
+                    Capsule()
+                        .stroke(Color.white.opacity(0.3), lineWidth: 1.5)
+                }
+                .shadow(color: activeEvent.glowColor.opacity(0.7), radius: 12)
+            )
+            .scaleEffect(1.0)
+            .opacity(1.0)
+            .transition(.scale.combined(with: .opacity))
+            .animation(.spring(response: 0.25, dampingFraction: 0.7), value: activeEvent)
         }
     }
 }

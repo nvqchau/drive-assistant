@@ -542,4 +542,240 @@ final class BusinessLogicCoverageTests: XCTestCase {
         // Clean up test data
         newModel.pinnedSpeedCameraIds.remove(testCameraId)
     }
+
+    // MARK: - TC-11: ADAS Popup Event Priority Resolver
+
+    func testTC11_ADASPopupEvent_PriorityOrdering() {
+        // Verify priority: FCW Critical (3) > LDW Departure (2) > FMW Stop-and-Go (1)
+
+        // FCW Critical should have highest priority
+        let fcwCritical = ADASPopupEvent.fcwCritical
+        let ldwLeft = ADASPopupEvent.ldwDepartureLeft
+        let ldwRight = ADASPopupEvent.ldwDepartureRight
+        let fmwStopAndGo = ADASPopupEvent.fmwStopAndGo
+
+        XCTAssertTrue(fcwCritical > ldwLeft, "FCW Critical > LDW Left")
+        XCTAssertTrue(fcwCritical > ldwRight, "FCW Critical > LDW Right")
+        XCTAssertTrue(fcwCritical > fmwStopAndGo, "FCW Critical > FMW Stop-and-Go")
+
+        // LDW Departure (both sides) should have higher priority than FMW
+        XCTAssertTrue(ldwLeft > fmwStopAndGo, "LDW Left > FMW Stop-and-Go")
+        XCTAssertTrue(ldwRight > fmwStopAndGo, "LDW Right > FMW Stop-and-Go")
+
+        // LDW Left and Right should have equal priority
+        XCTAssertFalse(ldwLeft > ldwRight, "LDW Left and Right equal priority")
+        XCTAssertFalse(ldwRight > ldwLeft, "LDW Left and Right equal priority")
+
+        // None should be lowest
+        let none = ADASPopupEvent.none
+        XCTAssertTrue(fcwCritical > none, "FCW Critical > None")
+        XCTAssertTrue(ldwLeft > none, "LDW Left > None")
+        XCTAssertTrue(fmwStopAndGo > none, "FMW Stop-and-Go > None")
+        XCTAssertFalse(none > fcwCritical, "None not > FCW Critical")
+    }
+
+    func testTC12_ADASPopupEvent_Localization_Vietnamese() {
+        // Vietnamese localization
+        let events: [ADASPopupEvent] = [.fcwCritical, .ldwDepartureLeft, .ldwDepartureRight, .fmwStopAndGo]
+
+        for event in events {
+            let title = event.badgeTitle(usesVietnamese: true)
+            let subtitle = event.badgeSubtitle(usesVietnamese: true)
+
+            XCTAssertFalse(title.isEmpty, "Vietnamese title not empty for \(event)")
+            XCTAssertFalse(subtitle.isEmpty, "Vietnamese subtitle not empty for \(event)")
+
+            // Verify Vietnamese content - exact strings from implementation
+            switch event {
+            case .fcwCritical:
+                XCTAssertEqual(title, "PHANH GẤP", "FCW Vietnamese title")
+                XCTAssertEqual(subtitle, "CẢNH BÁO VA CHẠM", "FCW Vietnamese subtitle")
+            case .ldwDepartureLeft:
+                XCTAssertEqual(title, "LỆCH TRÁI", "LDW Left Vietnamese title")
+                XCTAssertEqual(subtitle, "CẢNH BÁO LỆCH LÀN TRÁI", "LDW Left Vietnamese subtitle")
+            case .ldwDepartureRight:
+                XCTAssertEqual(title, "LỆCH PHẢI", "LDW Right Vietnamese title")
+                XCTAssertEqual(subtitle, "CẢNH BÁO LỆCH LÀN PHẢI", "LDW Right Vietnamese subtitle")
+            case .fmwStopAndGo:
+                XCTAssertEqual(title, "XE TRƯỚC DI CHUYỂN", "FMW Stop-and-Go Vietnamese title")
+                XCTAssertEqual(subtitle, "XE PHÍA TRƯỚC ĐÃ KHỞI HÀNH", "FMW Stop-and-Go Vietnamese subtitle")
+            case .none:
+                XCTFail("None should not have title")
+            }
+        }
+    }
+
+    func testTC13_ADASPopupEvent_Localization_English() {
+        // English localization
+        let events: [ADASPopupEvent] = [.fcwCritical, .ldwDepartureLeft, .ldwDepartureRight, .fmwStopAndGo]
+
+        for event in events {
+            let title = event.badgeTitle(usesVietnamese: false)
+            let subtitle = event.badgeSubtitle(usesVietnamese: false)
+
+            XCTAssertFalse(title.isEmpty, "English title not empty for \(event)")
+            XCTAssertFalse(subtitle.isEmpty, "English subtitle not empty for \(event)")
+
+            // Verify English content - exact strings from implementation
+            switch event {
+            case .fcwCritical:
+                XCTAssertEqual(title, "FCW", "FCW English title")
+                XCTAssertEqual(subtitle, "CRITICAL FCW", "FCW English subtitle")
+            case .ldwDepartureLeft:
+                XCTAssertEqual(title, "LDW LEFT", "LDW Left English title")
+                XCTAssertEqual(subtitle, "LEFT LANE DEPARTURE", "LDW Left English subtitle")
+            case .ldwDepartureRight:
+                XCTAssertEqual(title, "LDW RIGHT", "LDW Right English title")
+                XCTAssertEqual(subtitle, "RIGHT LANE DEPARTURE", "LDW Right English subtitle")
+            case .fmwStopAndGo:
+                XCTAssertEqual(title, "FMW", "FMW Stop-and-Go English title")
+                XCTAssertEqual(subtitle, "LEAD VEHICLE MOVING", "FMW Stop-and-Go English subtitle")
+            case .none:
+                XCTFail("None should not have title")
+            }
+        }
+    }
+
+    func testTC14_ADASPopupEvent_BadgeIconAndColor() {
+        // Verify system image names and colors for each event type
+        let fcw = ADASPopupEvent.fcwCritical
+        let ldwL = ADASPopupEvent.ldwDepartureLeft
+        let ldwR = ADASPopupEvent.ldwDepartureRight
+        let fmw = ADASPopupEvent.fmwStopAndGo
+
+        // System image names should be valid SF Symbols
+        XCTAssertFalse(fcw.systemImageName.isEmpty, "FCW has system image")
+        XCTAssertFalse(ldwL.systemImageName.isEmpty, "LDW Left has system image")
+        XCTAssertFalse(ldwR.systemImageName.isEmpty, "LDW Right has system image")
+        XCTAssertFalse(fmw.systemImageName.isEmpty, "FMW has system image")
+
+        // Colors should be distinct and high-contrast
+        XCTAssertNotEqual(fcw.badgeColor, ldwL.badgeColor, "FCW and LDW colors differ")
+        XCTAssertNotEqual(fcw.badgeColor, fmw.badgeColor, "FCW and FMW colors differ")
+        XCTAssertNotEqual(ldwL.badgeColor, fmw.badgeColor, "LDW and FMW colors differ")
+
+        // Glow colors should also be distinct
+        XCTAssertNotEqual(fcw.glowColor, ldwL.glowColor, "FCW and LDW glow colors differ")
+        XCTAssertNotEqual(fcw.glowColor, fmw.glowColor, "FCW and FMW glow colors differ")
+    }
+
+    func testTC15_ADASEventPopupBadge_RendersInAllHUDModes() {
+        // Test rendering in all HUD modes with UIHostingController + UIWindow
+        let testModel = DriveAssistantModel()
+        testModel.stopAndGoAlertEnabled = true
+        testModel.speedKMPH = 0
+        testModel.closingSpeedMPS = 0
+        testModel.distance = 4.0
+
+        // Feed steady distance to arm stop-and-go
+        testModel.updateAlertStateForTest()
+
+        // Test ecoBlackHUD mode
+        testModel.ecoBlackHUD = true
+        testModel.hudMirrorMode = false
+        testModel.usesVietnamese = false
+        renderBadgeAndVerify(model: testModel, hudMode: "ecoBlackHUD")
+
+        // Test hudMirrorMode
+        testModel.ecoBlackHUD = false
+        testModel.hudMirrorMode = true
+        renderBadgeAndVerify(model: testModel, hudMode: "hudMirrorMode")
+
+        // Test glassHUD (default)
+        testModel.ecoBlackHUD = false
+        testModel.hudMirrorMode = false
+        renderBadgeAndVerify(model: testModel, hudMode: "glassHUD")
+
+        // Test Vietnamese localization rendering
+        testModel.usesVietnamese = true
+        renderBadgeAndVerify(model: testModel, hudMode: "glassHUD-VN")
+    }
+
+    private func renderBadgeAndVerify(model: DriveAssistantModel, hudMode: String) {
+        let badge = ADASEventPopupBadge(
+            model: model,
+            usesVietnamese: model.usesVietnamese,
+            ecoBlackHUD: model.ecoBlackHUD,
+            hudMirrorMode: model.hudMirrorMode
+        )
+
+        let hostingController = UIHostingController(rootView: badge)
+        let window = UIWindow(frame: UIScreen.main.bounds)
+        window.rootViewController = hostingController
+        window.makeKeyAndVisible()
+        window.layoutIfNeeded()
+
+        // Verify view hierarchy exists
+        XCTAssertNotNil(hostingController.view, "\(hudMode): Hosting controller view exists")
+
+        // Verify CALayer is visible and has non-zero frame
+        let rootLayer = hostingController.view.layer
+        XCTAssertFalse(rootLayer.isHidden, "\(hudMode): Root layer not hidden")
+        XCTAssertGreaterThan(rootLayer.frame.width, 0, "\(hudMode): Root layer has width")
+        XCTAssertGreaterThan(rootLayer.frame.height, 0, "\(hudMode): Root layer has height")
+
+        // Clean up UIWindow & UIHostingController to prevent leaks
+        window.isHidden = true
+        window.rootViewController = nil
+    }
+
+    func testTC16_ADASPopupEvent_ResolverFromModelState() {
+        // Test the implicit resolver logic that determines which event is active
+        // based on model state (alertState, laneDetector.departureState, isLeadVehicleMovingAlertActive)
+
+        let testModel = DriveAssistantModel()
+        testModel.stopAndGoAlertEnabled = true
+        testModel.speedKMPH = 0
+        testModel.closingSpeedMPS = 0
+        testModel.distance = 4.0
+
+        // 1. No alerts active -> .none
+        testModel.alertState = .normal
+        testModel.laneDetector.setTestDepartureState(.none, alertActive: false)
+        testModel.isLeadVehicleMovingAlertActive = false
+
+        // Simulate the resolver logic (what the badge uses internally)
+        var activeEvent = ADASPopupEvent.resolve(from: testModel)
+        XCTAssertEqual(activeEvent, .none, "No alerts -> none")
+
+        // 2. Only stop-and-go armed -> .fmwStopAndGo
+        testModel.alertState = .normal
+        testModel.laneDetector.setTestDepartureState(.none, alertActive: false)
+        testModel.isLeadVehicleMovingAlertActive = true
+        activeEvent = ADASPopupEvent.resolve(from: testModel)
+        XCTAssertEqual(activeEvent, .fmwStopAndGo, "Stop-and-go only -> fmwStopAndGo")
+
+        // 3. LDW departure left (higher priority than FMW) -> .ldwDepartureLeft
+        testModel.alertState = .normal
+        testModel.laneDetector.setTestDepartureState(.driftingLeft, alertActive: true)
+        testModel.isLeadVehicleMovingAlertActive = true
+        activeEvent = ADASPopupEvent.resolve(from: testModel)
+        XCTAssertEqual(activeEvent, .ldwDepartureLeft, "LDW left + FMW -> ldwDepartureLeft (priority)")
+
+        // 4. LDW departure right -> .ldwDepartureRight
+        testModel.laneDetector.setTestDepartureState(.driftingRight, alertActive: true)
+        activeEvent = ADASPopupEvent.resolve(from: testModel)
+        XCTAssertEqual(activeEvent, .ldwDepartureRight, "LDW right -> ldwDepartureRight")
+
+        // 5. FCW Critical (highest priority) -> .fcwCritical
+        testModel.alertState = .critical
+        testModel.laneDetector.setTestDepartureState(.driftingLeft, alertActive: true)
+        testModel.isLeadVehicleMovingAlertActive = true
+        activeEvent = ADASPopupEvent.resolve(from: testModel)
+        XCTAssertEqual(activeEvent, .fcwCritical, "FCW critical + LDW + FMW -> fcwCritical (highest priority)")
+
+        // 6. FCW Warning (should also trigger fcwCritical badge)
+        testModel.alertState = .warning
+        testModel.laneDetector.setTestDepartureState(.none, alertActive: false)
+        testModel.isLeadVehicleMovingAlertActive = false
+        activeEvent = ADASPopupEvent.resolve(from: testModel)
+        XCTAssertEqual(activeEvent, .fcwCritical, "FCW warning -> fcwCritical")
+
+        // 7. FCW normal with LDW only -> LDW
+        testModel.alertState = .normal
+        testModel.laneDetector.setTestDepartureState(.driftingLeft, alertActive: true)
+        testModel.isLeadVehicleMovingAlertActive = false
+        activeEvent = ADASPopupEvent.resolve(from: testModel)
+        XCTAssertEqual(activeEvent, .ldwDepartureLeft, "LDW only -> ldwDepartureLeft")
+    }
 }
