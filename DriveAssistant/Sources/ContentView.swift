@@ -5,6 +5,87 @@ import Photos
 import SwiftUI
 import UIKit
 
+// MARK: - Distance Floor Bar Geometry Helper (Testable)
+
+/// Extracts the floor bar geometry math from VehicleTargetOverlay for unit testing.
+/// Computes 3 stacked trapezoidal bars below the vehicle's rear bumper with perspective widening.
+internal struct DistanceFloorBarGeometry {
+    /// Bar configuration constants
+    private static let barCount = 3
+    private static let barHeight: CGFloat = 4
+    private static let verticalSpacing: CGFloat = 4
+    private static let topWidthRatio: CGFloat = 0.72
+    private static let bottomWidthRatio: CGFloat = 0.90
+
+    /// Computes screen-space rectangles for 3 perspective floor bars below a vehicle rect.
+    /// - Parameters:
+    ///   - vehicleRect: The vehicle's screen-space bounding rect (from `screenRect(forVisionBox:in:)`).
+    ///   - canvasSize: The full screen/view size in points.
+    /// - Returns: Array of 3 CGRects (barIndex 0=top, 1=middle, 2=bottom), clamped to canvas bounds.
+    internal static func barRects(forVehicleRect vehicleRect: CGRect, in canvasSize: CGSize) -> [CGRect] {
+        let bumperY = vehicleRect.maxY
+        let baseWidth = vehicleRect.width
+
+        var rects: [CGRect] = []
+        rects.reserveCapacity(barCount)
+
+        for barIndex in 0..<barCount {
+            // Perspective widening: linearly interpolate width ratio from top (0.72) to bottom (0.90)
+            let progress = barCount > 1 ? CGFloat(barIndex) / CGFloat(barCount - 1) : 0
+            let widthRatio = topWidthRatio + (bottomWidthRatio - topWidthRatio) * progress
+            let barWidth = baseWidth * widthRatio
+
+            // Stack bars downward from bumperY with spacing
+            let yOffset = CGFloat(barIndex) * (barHeight + verticalSpacing)
+            let barY = bumperY + yOffset
+
+            // Center bars horizontally on vehicle center
+            let barX = vehicleRect.midX - barWidth / 2
+
+            var barRect = CGRect(x: barX, y: barY, width: barWidth, height: barHeight)
+
+            // Clamp to screen bounds
+            barRect = clampToScreen(barRect, canvasSize: canvasSize)
+
+            // Only add if visible (non-zero height after clamping)
+            if barRect.height > 0 && barRect.width > 0 {
+                rects.append(barRect)
+            }
+        }
+
+        return rects
+    }
+
+    /// Clamps a rect to stay within canvas bounds, preserving as much as possible.
+    private static func clampToScreen(_ rect: CGRect, canvasSize: CGSize) -> CGRect {
+        var result = rect
+
+        // Clamp X
+        if result.minX < 0 {
+            result.size.width += result.minX
+            result.origin.x = 0
+        }
+        if result.maxX > canvasSize.width {
+            result.size.width = canvasSize.width - result.minX
+        }
+
+        // Clamp Y
+        if result.minY < 0 {
+            result.size.height += result.minY
+            result.origin.y = 0
+        }
+        if result.maxY > canvasSize.height {
+            result.size.height = canvasSize.height - result.minY
+        }
+
+        // Ensure non-negative dimensions
+        result.size.width = max(0, result.size.width)
+        result.size.height = max(0, result.size.height)
+
+        return result
+    }
+}
+
 // MARK: - LaneCarpet Geometry Helper (Testable)
 
 /// Extracts the coordinate projection & clipping math from LaneCarpet for unit testing.
@@ -411,7 +492,7 @@ struct ContentView: View {
                 LaneCarpet(cameraFrameSize: model.camera.cameraFrameSize, laneDetector: model.laneDetector, vehicleRect: screenBox, horizonY: model.motion.effectiveHorizonY, laneCenterOffsetX: model.laneCenterOffsetX, isLDWSEnabled: model.enableLaneDetection)
 
                 if let screenBox {
-                    VehicleTargetOverlay(screenRect: screenBox, distance: model.distance, color: activeStateColor, leadTrackID: model.camera.leadVehicleTrackID)
+                    VehicleTargetOverlay(screenRect: screenBox, distance: model.distance, alertState: model.alertState, leadTrackID: model.camera.leadVehicleTrackID)
                 }
 
                 // Out-of-ROI vehicles: subtle gray boxes (no alerts)
@@ -1296,43 +1377,123 @@ private struct LaneCarpetShape: Shape {
 private struct VehicleTargetOverlay: View {
     let screenRect: CGRect
     let distance: Double?
-    let color: Color
+    let alertState: ADASAlertState
     let leadTrackID: Int?
     @State private var pulse = false
+
+    private var barColor: Color {
+        switch alertState {
+        case .normal: return Color(red: 0.0, green: 0.902, blue: 0.463)    // emerald
+        case .warning: return Color(red: 1.0, green: 0.769, blue: 0.0)      // amber
+        case .critical: return Color(red: 1.0, green: 0.09, blue: 0.267)    // red
+        }
+    }
+
+    private var isCriticalPulse: Bool {
+        alertState == .critical
+    }
 
     var body: some View {
         GeometryReader { proxy in
             let tagX = min(max(screenRect.maxX + 6 + 24, 24), proxy.size.width - 24)
             let tagY = min(max(screenRect.minY - 12, 14), proxy.size.height - 14)
-            BracketShape(screenRect: screenRect)
-                .stroke(color, style: StrokeStyle(lineWidth: 3, lineCap: .square, lineJoin: .round))
-                .shadow(color: color.opacity(0.8), radius: 5)
-                .overlay(alignment: .topLeading) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        if let distance {
-                            Text(String(format: "%.0fm", distance))
-                                .font(.system(size: 13, weight: .bold, design: .rounded))
-                                .foregroundColor(.white)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 5)
-                                .background(Color.black.opacity(0.62), in: Capsule())
-                        }
-                        if let trackID = leadTrackID {
-                            Text("#\(trackID)")
-                                .font(.system(size: 11, weight: .bold, design: .rounded))
-                                .foregroundColor(.white)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 3)
-                                .background(Color.black.opacity(0.62), in: Capsule())
-                        }
+
+            ZStack {
+                // Bracket around vehicle
+                BracketShape(screenRect: screenRect)
+                    .stroke(barColor, style: StrokeStyle(lineWidth: 3, lineCap: .square, lineJoin: .round))
+                    .shadow(color: barColor.opacity(0.8), radius: 5)
+                    .opacity(pulse ? 0.45 : 1)
+                    .animation(.easeInOut(duration: 0.55).repeatForever(autoreverses: true), value: pulse)
+
+                // Distance + Track ID tag
+                VStack(alignment: .leading, spacing: 2) {
+                    if let distance {
+                        Text(String(format: "%.0fm", distance))
+                            .font(.system(size: 13, weight: .bold, design: .rounded))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .background(Color.black.opacity(0.62), in: Capsule())
                     }
-                    .position(x: tagX, y: tagY)
+                    if let trackID = leadTrackID {
+                        Text("#\(trackID)")
+                            .font(.system(size: 11, weight: .bold, design: .rounded))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3)
+                            .background(Color.black.opacity(0.62), in: Capsule())
+                    }
                 }
-                .opacity(pulse ? 0.45 : 1)
-                .animation(.easeInOut(duration: 0.55).repeatForever(autoreverses: true), value: pulse)
+                .position(x: tagX, y: tagY)
+
+                // Perspective floor bars below bumper
+                DistanceFloorBars(
+                    vehicleRect: screenRect,
+                    canvasSize: proxy.size,
+                    alertState: alertState,
+                    barColor: barColor,
+                    isCriticalPulse: isCriticalPulse
+                )
+            }
         }
         .onAppear {
             withAnimation(.easeInOut(duration: 0.55).repeatForever(autoreverses: true)) { pulse = true }
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+private struct DistanceFloorBars: View {
+    let vehicleRect: CGRect
+    let canvasSize: CGSize
+    let alertState: ADASAlertState
+    let barColor: Color
+    let isCriticalPulse: Bool
+    @State private var criticalPulse = false
+
+    private var barViews: [AnyView] {
+        let barRects = DistanceFloorBarGeometry.barRects(forVehicleRect: vehicleRect, in: canvasSize)
+        return barRects.enumerated().map { index, rect in
+            let shouldGlow: Bool
+            switch alertState {
+            case .normal:
+                shouldGlow = index >= 1
+            case .warning:
+                shouldGlow = index >= 1
+            case .critical:
+                shouldGlow = true
+            }
+            let opacity: CGFloat = shouldGlow ? 1.0 : 0.35
+            return AnyView(
+                Rectangle()
+                    .fill(barColor.opacity(opacity))
+                    .frame(width: rect.width, height: rect.height)
+                    .position(x: rect.midX, y: rect.midY)
+                    .shadow(color: barColor.opacity(shouldGlow ? 0.6 : 0.2), radius: shouldGlow ? 4 : 1)
+                    .scaleEffect(isCriticalPulse && criticalPulse ? 1.02 : 1.0)
+                    .animation(
+                        isCriticalPulse
+                        ? .easeInOut(duration: 0.8).repeatForever(autoreverses: true)
+                        : .default,
+                        value: criticalPulse
+                    )
+            )
+        }
+    }
+
+    var body: some View {
+        ZStack {
+            ForEach(0..<barViews.count, id: \.self) { index in
+                barViews[index]
+            }
+        }
+        .onAppear {
+            if isCriticalPulse {
+                withAnimation(.easeInOut(duration: 0.8).repeatForever(autoreverses: true)) {
+                    criticalPulse = true
+                }
+            }
         }
         .allowsHitTesting(false)
     }

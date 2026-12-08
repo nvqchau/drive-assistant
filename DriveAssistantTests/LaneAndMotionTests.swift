@@ -2271,3 +2271,99 @@ extension LaneAndMotionTests {
         return detector.sampleQuadraticPoints(a: Double(a), b: Double(b), c: Double(c), startY: 0.42, endY: 0.95)
     }
 }
+
+// MARK: - Distance Floor Bar Geometry Tests
+
+extension LaneAndMotionTests {
+    /// Verify `DistanceFloorBarGeometry.barRects(forVehicleRect:in:)` produces:
+    /// - 3 bars stacked downward (bar0.minY < bar1.minY < bar2.minY)
+    /// - Perspective widening (bar0.width < bar1.width < bar2.width)
+    /// - Screen-bounds clamping (all rects inside canvas)
+    func testDistanceFloorBarGeometry_OrderingWideningAndClamping() {
+        let canvasSize = CGSize(width: 932, height: 430)  // iPhone 12 Pro Max landscape
+        let vehicleRect = CGRect(x: 366, y: 180, width: 200, height: 100)  // centered, bumper at y=280
+
+        let barRects = DistanceFloorBarGeometry.barRects(forVehicleRect: vehicleRect, in: canvasSize)
+
+        // Should produce exactly 3 bars
+        XCTAssertEqual(barRects.count, 3, "Should produce exactly 3 floor bars")
+
+        // Bar ordering: top-to-bottom (increasing minY)
+        XCTAssertLessThan(barRects[0].minY, barRects[1].minY, "bar0 should be above bar1")
+        XCTAssertLessThan(barRects[1].minY, barRects[2].minY, "bar1 should be above bar2")
+
+        // Perspective widening: widths increase downward
+        XCTAssertLessThan(barRects[0].width, barRects[1].width, "bar0 width < bar1 width (perspective)")
+        XCTAssertLessThan(barRects[1].width, barRects[2].width, "bar1 width < bar2 width (perspective)")
+
+        // Bar height = 4pt, vertical spacing = 4pt
+        XCTAssertEqual(barRects[0].height, 4, accuracy: 0.001, "bar0 height should be 4pt")
+        XCTAssertEqual(barRects[1].height, 4, accuracy: 0.001, "bar1 height should be 4pt")
+        XCTAssertEqual(barRects[2].height, 4, accuracy: 0.001, "bar2 height should be 4pt")
+
+        // Vertical spacing between bars
+        let spacing01 = barRects[1].minY - barRects[0].maxY
+        let spacing12 = barRects[2].minY - barRects[1].maxY
+        XCTAssertEqual(spacing01, 4, accuracy: 0.001, "Vertical spacing between bar0 and bar1 should be 4pt")
+        XCTAssertEqual(spacing12, 4, accuracy: 0.001, "Vertical spacing between bar1 and bar2 should be 4pt")
+
+        // All bars clamped within screen bounds
+        for (index, rect) in barRects.enumerated() {
+            XCTAssertGreaterThanOrEqual(rect.minX, 0, "bar\(index) minX >= 0")
+            XCTAssertLessThanOrEqual(rect.maxX, canvasSize.width, "bar\(index) maxX <= canvas width")
+            XCTAssertGreaterThanOrEqual(rect.minY, 0, "bar\(index) minY >= 0")
+            XCTAssertLessThanOrEqual(rect.maxY, canvasSize.height, "bar\(index) maxY <= canvas height")
+        }
+
+        // Width ratios: top ~0.72, bottom ~0.90 of vehicle width
+        let expectedTopWidth = vehicleRect.width * 0.72
+        let expectedBottomWidth = vehicleRect.width * 0.90
+        XCTAssertEqual(barRects[0].width, expectedTopWidth, accuracy: 1.0, "bar0 width ~72% of vehicle width")
+        XCTAssertEqual(barRects[2].width, expectedBottomWidth, accuracy: 1.0, "bar2 width ~90% of vehicle width")
+    }
+
+    /// Verify clamping when vehicle is near screen edges.
+    func testDistanceFloorBarGeometry_ClampsAtScreenEdges() {
+        let canvasSize = CGSize(width: 390, height: 844)  // iPhone portrait
+
+        // Vehicle near left edge - bars should clamp to x >= 0
+        let leftEdgeVehicle = CGRect(x: 10, y: 400, width: 100, height: 50)
+        let leftBars = DistanceFloorBarGeometry.barRects(forVehicleRect: leftEdgeVehicle, in: canvasSize)
+        XCTAssertEqual(leftBars.count, 3)
+        for (index, rect) in leftBars.enumerated() {
+            XCTAssertGreaterThanOrEqual(rect.minX, 0, "bar\(index) should not go negative on left edge")
+            XCTAssertGreaterThan(rect.width, 0, "bar\(index) should have positive width")
+        }
+
+        // Vehicle near right edge - bars should clamp to x <= canvasWidth
+        let rightEdgeVehicle = CGRect(x: 350, y: 400, width: 100, height: 50)
+        let rightBars = DistanceFloorBarGeometry.barRects(forVehicleRect: rightEdgeVehicle, in: canvasSize)
+        XCTAssertEqual(rightBars.count, 3)
+        for (index, rect) in rightBars.enumerated() {
+            XCTAssertLessThanOrEqual(rect.maxX, canvasSize.width, "bar\(index) should not exceed canvas width on right edge")
+            XCTAssertGreaterThan(rect.width, 0, "bar\(index) should have positive width")
+        }
+
+        // Vehicle near bottom edge - bars should clamp to y <= canvasHeight
+        let bottomEdgeVehicle = CGRect(x: 150, y: 820, width: 90, height: 50)  // bumper at 870, bars start at 870
+        let bottomBars = DistanceFloorBarGeometry.barRects(forVehicleRect: bottomEdgeVehicle, in: canvasSize)
+        // Some bars may be fully clipped if they start below screen
+        for (index, rect) in bottomBars.enumerated() {
+            XCTAssertLessThanOrEqual(rect.maxY, canvasSize.height, "bar\(index) should not exceed canvas height")
+            XCTAssertGreaterThan(rect.height, 0, "bar\(index) should have positive height if visible")
+        }
+    }
+
+    /// Verify bar centering on vehicle horizontal center.
+    func testDistanceFloorBarGeometry_CenteredOnVehicle() {
+        let canvasSize = CGSize(width: 932, height: 430)
+        let vehicleRect = CGRect(x: 300, y: 180, width: 200, height: 100)  // centerX = 400
+
+        let barRects = DistanceFloorBarGeometry.barRects(forVehicleRect: vehicleRect, in: canvasSize)
+
+        XCTAssertEqual(barRects.count, 3)
+        for (index, rect) in barRects.enumerated() {
+            XCTAssertEqual(rect.midX, vehicleRect.midX, accuracy: 0.5, "bar\(index) should be centered on vehicle midX")
+        }
+    }
+}
