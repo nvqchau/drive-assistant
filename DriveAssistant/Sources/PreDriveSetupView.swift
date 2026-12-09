@@ -48,11 +48,11 @@ struct PreDriveSetupView: View {
                     .padding(.bottom, 32)
             }
             .background(Color(.systemGroupedBackground))
-            .navigationTitle("Pre-Drive Setup")
+            .navigationTitle(model.usesVietnamese ? "Cài đặt trước khi lái" : "Pre-Drive Setup")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Skip") {
+                    Button(model.usesVietnamese ? "Bỏ qua" : "Skip") {
                         model.completePreDriveSetup()
                         dismiss()
                     }
@@ -99,9 +99,9 @@ struct PreDriveSetupView: View {
 
     private var stepTitle: String {
         switch step {
-        case 0: return "Step 1 of 3 – Language & Region"
-        case 1: return "Step 2 of 3 – Hardware & AI Check"
-        case 2: return "Step 3 of 3 – Windshield Mount & Hood Alignment"
+        case 0: return model.usesVietnamese ? "Bước 1/3 – Ngôn ngữ & Đơn vị" : "Step 1 of 3 – Language & Region"
+        case 1: return model.usesVietnamese ? "Bước 2/3 – Phần cứng & AI" : "Step 2 of 3 – Hardware & AI Check"
+        case 2: return model.usesVietnamese ? "Bước 3/3 – Căn chỉnh chân trời & Nắp capo" : "Step 3 of 3 – Windshield Mount & Hood Alignment"
         default: return ""
         }
     }
@@ -114,10 +114,12 @@ struct PreDriveSetupView: View {
                     Image(systemName: "globe")
                         .font(.system(size: 48))
                         .foregroundStyle(Color.accentColor)
-                    Text("Choose Language & Region")
+                    Text(model.usesVietnamese ? "Chọn Ngôn ngữ & Đơn vị" : "Choose Language & Region")
                         .font(.title2.bold())
                         .multilineTextAlignment(.center)
-                    Text("This sets the ADAS voice alerts, speed limit display, and measurement units.")
+                    Text(model.usesVietnamese
+                         ? "Thiết lập cảnh báo giọng nói ADAS, hiển thị giới hạn tốc độ và đơn vị đo."
+                         : "This sets the ADAS voice alerts, speed limit display, and measurement units.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -127,7 +129,7 @@ struct PreDriveSetupView: View {
 
                 GroupBox {
                     VStack(spacing: 16) {
-                        Picker("Language", selection: Binding(
+                        Picker(model.usesVietnamese ? "Ngôn ngữ" : "Language", selection: Binding(
                             get: { model.usesVietnamese ? "vi-VN" : "en-US" },
                             set: { newValue in
                                 model.usesVietnamese = (newValue == "vi-VN")
@@ -138,21 +140,23 @@ struct PreDriveSetupView: View {
                         }
                         .pickerStyle(.menu)
 
-                        Picker("Units", selection: $unitsPreference) {
+                        Picker(model.usesVietnamese ? "Đơn vị" : "Units", selection: $unitsPreference) {
                             Text("Metric (km/h, m)").tag("metric")
                             Text("Imperial (mph, ft)").tag("imperial")
                         }
                         .pickerStyle(.menu)
                     }
                 } label: {
-                    Label("Language & Units", systemImage: "globe")
+                    Label(model.usesVietnamese ? "Ngôn ngữ & Đơn vị" : "Language & Units", systemImage: "globe")
                         .font(.headline)
                 }
                 .padding(.horizontal, 20)
 
                 Spacer()
 
-                Text("You can change these anytime in Settings.")
+                Text(model.usesVietnamese
+                     ? "Bạn có thể thay đổi tùy chọn này trong Cài đặt bất cứ lúc nào."
+                     : "You can change these anytime in Settings.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -169,8 +173,8 @@ struct PreDriveSetupView: View {
                 // Camera
                 CheckRow(
                     icon: "camera.fill",
-                    title: "Camera",
-                    subtitle: "Back camera access for ADAS vision",
+                    title: model.usesVietnamese ? "Camera" : "Camera",
+                    subtitle: model.usesVietnamese ? "Camera sau cho thị giác ADAS" : "Back camera access for ADAS vision",
                     status: checkStatus?.cameraReady ?? false,
                     isChecking: checkStatus == nil
                 )
@@ -178,8 +182,8 @@ struct PreDriveSetupView: View {
                 // AI Models
                 CheckRow(
                     icon: "brain.head.profile",
-                    title: "AI Models",
-                    subtitle: "Unified YOLOv8 + UFLDv2 Core ML model",
+                    title: model.usesVietnamese ? "Mô hình AI" : "AI Models",
+                    subtitle: model.usesVietnamese ? "Mô hình Core ML YOLOv8 + UFLDv2 thống nhất" : "Unified YOLOv8 + UFLDv2 Core ML model",
                     status: checkStatus?.aiModelsReady ?? false,
                     isChecking: checkStatus == nil
                 )
@@ -187,8 +191,8 @@ struct PreDriveSetupView: View {
                 // GPS
                 CheckRow(
                     icon: "location.fill",
-                    title: "GPS",
-                    subtitle: "Location accuracy ≤ 30 m",
+                    title: model.usesVietnamese ? "Định vị GPS" : "GPS",
+                    subtitle: model.usesVietnamese ? "Độ chính xác vị trí ≤ 30 m" : "Location accuracy ≤ 30 m",
                     status: checkStatus?.gpsReady ?? false,
                     isChecking: checkStatus == nil
                 )
@@ -238,9 +242,11 @@ struct PreDriveSetupView: View {
                         Image(systemName: "checkmark.circle.fill")
                             .font(.system(size: 48))
                             .foregroundStyle(.green)
-                        Text("All Systems Ready")
+                        Text(model.usesVietnamese ? "Tất cả hệ thống sẵn sàng" : "All Systems Ready")
                             .font(.headline)
-                        Text("Tap Next to continue to mount alignment.")
+                        Text(model.usesVietnamese
+                             ? "Nhấn Tiếp theo để chuyển sang căn chỉnh giá đỡ."
+                             : "Tap Next to continue to mount alignment.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
@@ -252,9 +258,11 @@ struct PreDriveSetupView: View {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .font(.system(size: 48))
                             .foregroundStyle(.orange)
-                        Text("Hardware Ready")
+                        Text(model.usesVietnamese ? "Phần cứng đã sẵn sàng" : "Hardware Ready")
                             .font(.headline)
-                        Text("Camera, AI Models, and Motion Sensors are ready. GPS or Mount Calibration not yet ready.")
+                        Text(model.usesVietnamese
+                             ? "Camera, Mô hình AI và Cảm biến chuyển động đã sẵn sàng. GPS hoặc Hiệu chuẩn giá đờ chưa sẵn sàng."
+                             : "Camera, AI Models, and Motion Sensors are ready. GPS or Mount Calibration not yet ready.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
@@ -268,17 +276,19 @@ struct PreDriveSetupView: View {
         }
     }
 
-    // MARK: - Step 2: Mount Alignment
+    // MARK: - Step 3: Mount Alignment
     private var mountAlignmentStep: some View {
         ScrollView {
             VStack(spacing: 24) {
                 // Horizon guide preview
                 VStack(spacing: 12) {
-                    Text("Align Horizon Line with Real Horizon")
+                    Text(model.usesVietnamese ? "Căn chỉnh đường chân trời & Mũi xe" : "Align Horizon Line with Real Horizon")
                         .font(.headline)
                         .multilineTextAlignment(.center)
 
-                    Text("Mount phone on windshield. The yellow line should match the real horizon. Adjust mount until aligned.")
+                    Text(model.usesVietnamese
+                         ? "Gắn điện thoại lên kính chắn gió. Đường vàng phải khớp với đường chân trời thực. Điều chỉnh giá đỡ cho đến khi căn chỉnh."
+                         : "Mount phone on windshield. The yellow line should match the real horizon. Adjust mount until aligned.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -305,7 +315,7 @@ struct PreDriveSetupView: View {
                             Rectangle()
                                 .fill(Color.white.opacity(0.5))
                                 .frame(height: 1)
-                            Text("Hood Reference")
+                            Text(model.usesVietnamese ? "Tham chiếu Nắp capo" : "Hood Reference")
                                 .font(.caption2)
                                 .foregroundStyle(.white.opacity(0.7))
                                 .padding(.bottom, 8)
@@ -322,26 +332,42 @@ struct PreDriveSetupView: View {
                             .foregroundStyle(model.motion.isAutoCalibrated ? .green : .orange)
                             .rotationEffect(.degrees(model.motion.isAutoCalibrating ? 360 : 0))
                             .animation(model.motion.isAutoCalibrating ? .linear(duration: 1).repeatForever(autoreverses: false) : .default, value: model.motion.isAutoCalibrating)
-                        Text(model.motion.isAutoCalibrated ? "Auto-Calibrated" : (model.motion.isAutoCalibrating ? "Auto-Calibrating…" : "Manual Alignment Needed"))
+                        Text(model.motion.isAutoCalibrated
+                             ? (model.usesVietnamese ? "Đã hiệu chuẩn tự động" : "Auto-Calibrated")
+                             : (model.motion.isAutoCalibrating
+                                ? (model.usesVietnamese ? "Đang hiệu chuẩn tự động…" : "Auto-Calibrating…")
+                                : (model.usesVietnamese ? "Cần căn chỉnh thủ công" : "Manual Alignment Needed")))
                             .font(.subheadline.weight(.medium))
                         Spacer()
                     }
 
                     if model.motion.hasSavedMountProfile {
-                        Label("Saved Mount Profile Detected", systemImage: "checkmark.circle.fill")
+                        Label(model.usesVietnamese ? "Đã phát hiện hồ sơ giá đỡ đã lưu" : "Saved Mount Profile Detected", systemImage: "checkmark.circle.fill")
                             .font(.caption)
                             .foregroundStyle(.green)
                     }
+
+                    // Save Current Mount Angle button (for drivers parked in vehicle)
+                    Button {
+                        model.motion.saveCurrentMountAngle()
+                    } label: {
+                        Label(model.usesVietnamese ? "Lưu góc gắn hiện tại" : "Save Current Mount Angle", systemImage: "square.and.arrow.down")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .padding(.horizontal, 20)
 
                     if !model.motion.isAutoCalibrated && !model.motion.hasSavedMountProfile {
                         Button {
                             model.motion.startAutoCalibration()
                         } label: {
-                            Label("Start Auto-Calibration", systemImage: "wand.and.stars")
+                            Label(model.usesVietnamese ? "Bắt đầu tự động hiệu chuẩn" : "Start Auto-Calibration", systemImage: "wand.and.stars")
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.borderedProminent)
                         .controlSize(.large)
+                        .padding(.horizontal, 20)
                     }
                 }
                 .padding(.horizontal, 20)
@@ -350,9 +376,11 @@ struct PreDriveSetupView: View {
                 VStack(spacing: 12) {
                     Toggle(isOn: $hoodAlignmentConfirmed) {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("Hood Alignment Confirmed")
+                            Text(model.usesVietnamese ? "Xác nhận vị trí nắp capo" : "Hood Alignment Confirmed")
                                 .font(.subheadline.weight(.medium))
-                            Text("The bottom of the camera view shows the vehicle's hood. This reference is used for distance calibration.")
+                            Text(model.usesVietnamese
+                                 ? "Phần dưới của khung hình camera hiển thị nắp capo xe. Tham chiếu này dùng để hiệu chuẩn khoảng cách."
+                                 : "The bottom of the camera view shows the vehicle's hood. This reference is used for distance calibration.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -366,7 +394,7 @@ struct PreDriveSetupView: View {
                     savePreferences()
                     showCompletion = true
                 } label: {
-                    Text("Complete Setup")
+                    Text(model.usesVietnamese ? "Hoàn tất cài đặt" : "Complete Setup")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
@@ -382,7 +410,7 @@ struct PreDriveSetupView: View {
     private var navigationButtons: some View {
         HStack(spacing: 16) {
             if step > 0 {
-                Button("Back") {
+                Button(model.usesVietnamese ? "Quay lại" : "Back") {
                     withAnimation { step -= 1 }
                 }
                 .buttonStyle(.bordered)
@@ -394,7 +422,7 @@ struct PreDriveSetupView: View {
             if step < totalSteps - 1 {
                 if step == 0 {
                     // Step 1 (Language): Always allow Next
-                    Button("Next") {
+                    Button(model.usesVietnamese ? "Tiếp theo" : "Next") {
                         withAnimation { step += 1 }
                     }
                     .buttonStyle(.borderedProminent)
@@ -403,21 +431,21 @@ struct PreDriveSetupView: View {
                     // Step 2 (Hardware): Allow Next if hardware ready, or Continue Anyway if GPS/mount not ready
                     if let hw = hardwareStatus, hw.isHardwareReady {
                         if let status = checkStatus, status.isFullyReady {
-                            Button("Next") {
+                            Button(model.usesVietnamese ? "Tiếp theo" : "Next") {
                                 withAnimation { step += 1 }
                             }
                             .buttonStyle(.borderedProminent)
                             .controlSize(.large)
                         } else {
                             // Hardware ready but GPS or mount not ready — show Continue Anyway
-                            Button("Continue Anyway") {
+                            Button(model.usesVietnamese ? "Tiếp tục" : "Continue Anyway") {
                                 withAnimation { step += 1 }
                             }
                             .buttonStyle(.borderedProminent)
                             .controlSize(.large)
                         }
                     } else {
-                        Button("Next") {
+                        Button(model.usesVietnamese ? "Tiếp theo" : "Next") {
                             withAnimation { step += 1 }
                         }
                         .buttonStyle(.borderedProminent)
@@ -426,7 +454,7 @@ struct PreDriveSetupView: View {
                     }
                 } else if step == 2 {
                     // Step 3 (Mount): Allow Next if hood alignment confirmed
-                    Button("Next") {
+                    Button(model.usesVietnamese ? "Tiếp theo" : "Next") {
                         withAnimation { step += 1 }
                     }
                     .buttonStyle(.borderedProminent)
@@ -558,15 +586,17 @@ private struct PreDriveCompletionView: View {
                     .foregroundStyle(.green)
 
                 VStack(spacing: 8) {
-                    Text("Setup Complete!")
+                    Text(model.usesVietnamese ? "Hoàn tất thiết lập!" : "Setup Complete!")
                         .font(.title.bold())
-                    Text("Your Drive Assistant is ready for the road.")
+                    Text(model.usesVietnamese
+                         ? "Trợ lý lái xe của bạn đã sẵn sàng cho hành trình."
+                         : "Your Drive Assistant is ready for the road.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                 }
 
-                Button("Start Driving") {
+                Button(model.usesVietnamese ? "Bắt đầu lái xe" : "Start Driving") {
                     model.start()
                     dismiss()
                 }
