@@ -44,3 +44,30 @@ struct PreDriveCheckEvaluator {
         )
     }
 }
+
+/// Hardware-only readiness (camera + AI + motion). Excludes GPS and mount calibration.
+/// Used to gate Step 1 "Next" in PreDriveSetupView — allows proceeding even if GPS/mount not ready.
+@MainActor
+struct HardwareReadinessEvaluator {
+    struct HardwareStatus: Equatable {
+        let cameraReady: Bool
+        let aiModelsReady: Bool
+        let motionReady: Bool
+
+        var isHardwareReady: Bool {
+            cameraReady && aiModelsReady && motionReady
+        }
+    }
+
+    static func evaluate(model: DriveAssistantModel) -> HardwareStatus {
+        let cameraReady = model.camera.cameraAuthorizationStatus == .authorized
+        let aiModelsReady = model.camera.isModelReady
+        let motionReady = model.motion.isActive
+
+        return HardwareStatus(
+            cameraReady: cameraReady,
+            aiModelsReady: aiModelsReady,
+            motionReady: motionReady
+        )
+    }
+}

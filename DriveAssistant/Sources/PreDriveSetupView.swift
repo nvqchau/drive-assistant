@@ -2,14 +2,15 @@ import SwiftUI
 import Combine
 
 /// 3-step Pre-Drive Setup Wizard:
-/// Step 1 – Hardware & AI Check
-/// Step 2 – Windshield Mount & Hood Alignment
-/// Step 3 – Vietnamese ADAS Preferences
+/// Step 1 – Language & Region
+/// Step 2 – Hardware & AI Check
+/// Step 3 – Windshield Mount & Hood Alignment
 struct PreDriveSetupView: View {
     @ObservedObject var model: DriveAssistantModel
     @Environment(\.dismiss) private var dismiss
     @State private var step: Int = 0
     @State private var checkStatus: PreDriveCheckEvaluator.PreDriveCheckStatus?
+    @State private var hardwareStatus: HardwareReadinessEvaluator.HardwareStatus?
     @State private var timer: Timer?
     @State private var showCompletion = false
     @State private var hoodAlignmentConfirmed = false
@@ -31,11 +32,11 @@ struct PreDriveSetupView: View {
 
                 // Step content
                 TabView(selection: $step) {
-                    hardwareAICheckStep
+                    languageRegionStep
                         .tag(0)
-                    mountAlignmentStep
+                    hardwareAICheckStep
                         .tag(1)
-                    adasPreferencesStep
+                    mountAlignmentStep
                         .tag(2)
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
@@ -98,14 +99,70 @@ struct PreDriveSetupView: View {
 
     private var stepTitle: String {
         switch step {
-        case 0: return "Step 1 of 3 – Hardware & AI Check"
-        case 1: return "Step 2 of 3 – Windshield Mount & Hood Alignment"
-        case 2: return "Step 3 of 3 – Vietnamese ADAS Preferences"
+        case 0: return "Step 1 of 3 – Language & Region"
+        case 1: return "Step 2 of 3 – Hardware & AI Check"
+        case 2: return "Step 3 of 3 – Windshield Mount & Hood Alignment"
         default: return ""
         }
     }
 
-    // MARK: - Step 1: Hardware & AI Check
+    // MARK: - Step 1: Language & Region
+    private var languageRegionStep: some View {
+        ScrollView {
+            VStack(spacing: 24) {
+                VStack(spacing: 12) {
+                    Image(systemName: "globe")
+                        .font(.system(size: 48))
+                        .foregroundStyle(Color.accentColor)
+                    Text("Choose Language & Region")
+                        .font(.title2.bold())
+                        .multilineTextAlignment(.center)
+                    Text("This sets the ADAS voice alerts, speed limit display, and measurement units.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 16)
+                }
+                .padding(.top, 40)
+
+                GroupBox {
+                    VStack(spacing: 16) {
+                        Picker("Language", selection: Binding(
+                            get: { model.usesVietnamese ? "vi-VN" : "en-US" },
+                            set: { newValue in
+                                model.usesVietnamese = (newValue == "vi-VN")
+                            }
+                        )) {
+                            Text("Tiếng Việt (Vietnamese)").tag("vi-VN")
+                            Text("English").tag("en-US")
+                        }
+                        .pickerStyle(.menu)
+
+                        Picker("Units", selection: $unitsPreference) {
+                            Text("Metric (km/h, m)").tag("metric")
+                            Text("Imperial (mph, ft)").tag("imperial")
+                        }
+                        .pickerStyle(.menu)
+                    }
+                } label: {
+                    Label("Language & Units", systemImage: "globe")
+                        .font(.headline)
+                }
+                .padding(.horizontal, 20)
+
+                Spacer()
+
+                Text("You can change these anytime in Settings.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 20)
+            }
+            .padding(.top, 16)
+        }
+    }
+
+    // MARK: - Step 2: Hardware & AI Check
     private var hardwareAICheckStep: some View {
         ScrollView {
             VStack(spacing: 20) {
@@ -165,6 +222,21 @@ struct PreDriveSetupView: View {
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
+                    }
+                    .padding(.top, 20)
+                } else if let hw = hardwareStatus, hw.isHardwareReady {
+                    // Hardware ready but GPS or mount not ready — offer Continue Anyway
+                    VStack(spacing: 12) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 48))
+                            .foregroundStyle(.orange)
+                        Text("Hardware Ready")
+                            .font(.headline)
+                        Text("Camera, AI Models, and Motion Sensors are ready. GPS or Mount Calibration not yet ready.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 16)
                     }
                     .padding(.top, 20)
                 }
@@ -266,94 +338,8 @@ struct PreDriveSetupView: View {
                     .toggleStyle(.switch)
                     .padding(.horizontal, 20)
                 }
-            }
-            .padding(.top, 16)
-        }
-    }
 
-    // MARK: - Step 3: ADAS Preferences
-    private var adasPreferencesStep: some View {
-        ScrollView {
-            VStack(spacing: 24) {
-                // Language & Units
-                GroupBox {
-                    VStack(spacing: 16) {
-                        Picker("Language", selection: $languagePreference) {
-                            Text("Tiếng Việt (Vietnamese)").tag("vi-VN")
-                            Text("English").tag("en-US")
-                        }
-                        .pickerStyle(.menu)
-
-                        Picker("Units", selection: $unitsPreference) {
-                            Text("Metric (km/h, m)").tag("metric")
-                            Text("Imperial (mph, ft)").tag("imperial")
-                        }
-                        .pickerStyle(.menu)
-                    }
-                } label: {
-                    Label("Language & Units", systemImage: "globe")
-                        .font(.headline)
-                }
-                .padding(.horizontal, 20)
-
-                // FCW Sensitivity
-                GroupBox {
-                    VStack(spacing: 12) {
-                        HStack {
-                            Text("FCW Sensitivity")
-                            Spacer()
-                            Text(String(format: "%.0f%%", fcwSensitivity * 100))
-                                .foregroundStyle(.secondary)
-                        }
-                        Slider(value: $fcwSensitivity, in: 0.3...1.0, step: 0.05)
-                        Text("Higher = earlier warning, more alerts")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                } label: {
-                    Label("Forward Collision Warning", systemImage: "car.2.fill")
-                        .font(.headline)
-                }
-                .padding(.horizontal, 20)
-
-                // LDW Sensitivity
-                GroupBox {
-                    VStack(spacing: 12) {
-                        HStack {
-                            Text("LDW Sensitivity")
-                            Spacer()
-                            Text(String(format: "%.0f%%", ldwSensitivity * 100))
-                                .foregroundStyle(.secondary)
-                        }
-                        Slider(value: $ldwSensitivity, in: 0.3...1.0, step: 0.05)
-                        Text("Higher = earlier lane departure alert")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                } label: {
-                    Label("Lane Departure Warning", systemImage: "road.lanes")
-                        .font(.headline)
-                }
-                .padding(.horizontal, 20)
-
-                // Headlight Reminder
-                GroupBox {
-                    Toggle(isOn: $headlightReminderEnabled) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Low-Light Headlight Reminder")
-                                .font(.subheadline.weight(.medium))
-                            Text("Remind to turn on headlights when driving in darkness")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                } label: {
-                    Label("Headlight Reminder", systemImage: "lightbeam.max")
-                        .font(.headline)
-                }
-                .padding(.horizontal, 20)
-
-                // Save preferences button
+                // Complete Setup button (shown on final step)
                 Button {
                     savePreferences()
                     showCompletion = true
@@ -384,13 +370,49 @@ struct PreDriveSetupView: View {
             Spacer()
 
             if step < totalSteps - 1 {
-                Button("Next") {
-                    withAnimation { step += 1 }
+                if step == 0 {
+                    // Step 1 (Language): Always allow Next
+                    Button("Next") {
+                        withAnimation { step += 1 }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                } else if step == 1 {
+                    // Step 2 (Hardware): Allow Next if hardware ready, or Continue Anyway if GPS/mount not ready
+                    if let hw = hardwareStatus, hw.isHardwareReady {
+                        if let status = checkStatus, status.isFullyReady {
+                            Button("Next") {
+                                withAnimation { step += 1 }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.large)
+                        } else {
+                            // Hardware ready but GPS or mount not ready — show Continue Anyway
+                            Button("Continue Anyway") {
+                                withAnimation { step += 1 }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.large)
+                        }
+                    } else {
+                        Button("Next") {
+                            withAnimation { step += 1 }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
+                        .disabled(true)
+                    }
+                } else if step == 2 {
+                    // Step 3 (Mount): Allow Next if hood alignment confirmed
+                    Button("Next") {
+                        withAnimation { step += 1 }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .disabled(!hoodAlignmentConfirmed)
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .disabled(step == 0 && !(checkStatus?.isFullyReady ?? false))
-                .disabled(step == 1 && !hoodAlignmentConfirmed)
+            } else if step == totalSteps - 1 {
+                // Final step (Mount alignment): Complete Setup button shown in mount step
             }
         }
     }
@@ -398,15 +420,17 @@ struct PreDriveSetupView: View {
     // MARK: - Helpers
     private func startPeriodicCheck() {
         checkStatus = PreDriveCheckEvaluator.evaluate(model: model)
+        hardwareStatus = HardwareReadinessEvaluator.evaluate(model: model)
         timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { _ in
             Task { @MainActor in
                 checkStatus = PreDriveCheckEvaluator.evaluate(model: model)
+                hardwareStatus = HardwareReadinessEvaluator.evaluate(model: model)
             }
         }
     }
 
     private func loadPreferences() {
-        languagePreference = UserDefaults.standard.string(forKey: "preDriveLanguage") ?? "vi-VN"
+        languagePreference = model.usesVietnamese ? "vi-VN" : "en-US"
         unitsPreference = UserDefaults.standard.string(forKey: "preDriveUnits") ?? "metric"
         fcwSensitivity = UserDefaults.standard.double(forKey: "preDriveFCWSensitivity") == 0 ? 0.7 : UserDefaults.standard.double(forKey: "preDriveFCWSensitivity")
         ldwSensitivity = UserDefaults.standard.double(forKey: "preDriveLDWSensitivity") == 0 ? 0.6 : UserDefaults.standard.double(forKey: "preDriveLDWSensitivity")
@@ -415,13 +439,12 @@ struct PreDriveSetupView: View {
     }
 
     private func savePreferences() {
-        UserDefaults.standard.set(languagePreference, forKey: "preDriveLanguage")
         UserDefaults.standard.set(unitsPreference, forKey: "preDriveUnits")
         UserDefaults.standard.set(fcwSensitivity, forKey: "preDriveFCWSensitivity")
         UserDefaults.standard.set(ldwSensitivity, forKey: "preDriveLDWSensitivity")
         UserDefaults.standard.set(headlightReminderEnabled, forKey: "preDriveHeadlightReminder")
         model.applyPreDrivePreferences(
-            language: languagePreference,
+            language: model.usesVietnamese ? "vi-VN" : "en-US",
             units: unitsPreference,
             fcwSensitivity: fcwSensitivity,
             ldwSensitivity: ldwSensitivity,
