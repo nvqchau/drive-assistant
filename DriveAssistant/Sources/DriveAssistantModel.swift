@@ -187,6 +187,15 @@ final class DriveAssistantModel: ObservableObject {
     var lastTrackedConfidence: Float = 0
     var horizonCalibrationFrames = 0
 
+    // Auto lateral lane-center offset calibration
+    private var lateralOffsetEMA: Double = 0.0
+    private var lastLateralCalibrationTime: TimeInterval = 0
+    private let lateralCalibrationAlpha: Double = 0.01
+    private let lateralCalibrationClamp: Double = 0.15  // clamp to ±0.15m
+    private let lateralCalibrationMinSpeed: Double = 30.0  // km/h
+    private let lateralCalibrationMaxDeltaRoll: Double = 1.5  // degrees
+    private let lateralCalibrationMinConfidence: Float = 0.7
+
     // ByteTracker lead vehicle track ID for target switch detection
     internal var lastLeadTrackIDForSwitch: Int? = nil
 
@@ -477,6 +486,7 @@ final class DriveAssistantModel: ObservableObject {
             .sink { [weak self] box, confidence, effectiveHorizonY in
                 self?.camera.setEffectiveHorizonY(effectiveHorizonY)
                 self?.attemptHorizonAutoCalibration(box: box, confidence: confidence)
+                self?.attemptLateralOffsetAutoCalibration()
             }
             .store(in: &cancellables)
 
@@ -1177,6 +1187,52 @@ final class DriveAssistantModel: ObservableObject {
         guard !intersection.isNull, intersection.width > 0, intersection.height > 0 else { return 0 }
         let union = lhs.width * lhs.height + rhs.width * rhs.height - intersection.width * intersection.height
         return union > 0 ? intersection.width * intersection.height / union : 0
+    }
+
+    /// Automatic lateral lane-center offset calibration during driving
+    /// Runs when: speed > 30 km/h, |deltaRoll| < 1.5°, !isMountShifted, dual lane confidence > 0.7
+    /// Computes offset from lane geometry, applies EMA (α=0.01), clamps to [-0.15, 0.15] meters
+    private func attemptLateralOffsetAutoCalibration() {
+        // Guard conditions
+        guard speedKMPH > lateralCalibrationMinSpeed,
+              abs(motion.deltaRoll) < lateralCalibrationMaxDeltaRoll,
+              !motion.isMountShifted,
+              laneDetector.isLaneDetectionActive,
+              laneDetector.leftLaneConfidence > lateralCalibrationMinConfidence,
+              laneDetector.rightLaneConfidence > lateralCalibrationMinConfidence,
+              let leftBottomX = laneDetector.getLeftLaneBottomX(),
+              let rightBottomX = laneDetector.getRightLaneBottomX() else {
+            return
+        }
+
+        // Compute lane center at bottom of ROI (y ≈ 0.95)
+        // Normalized screen coordinates: 0.0 = left edge, 1.0 = right edge
+        let laneCenterX = (leftBottomX + rightBottomX) / 2.0
+        let egoCenterX = 0.5 + laneCenterOffsetX  // current calibrated center
+
+        // Offset in normalized screen space
+        let offsetNormalized = laneCenterX - egoCenterX
+
+        // Convert to meters assuming standard lane width ~3.5m at bottom of ROI
+        // The bottom ROI spans ~0.44 in normalized coords (0.30 to 0.74)
+        // So 1.0 normalized ≈ 3.5 / 0.44 ≈ 7.95m
+        let normalizedToMeters: Double = 7.95
+        let offsetMeters = offsetNormalized * normalizedToMeters
+
+        // EMA smoothing (α = 0.01)
+        lateralOffsetEMA = lateralOffsetEMA * (1.0 - lateralCalibrationAlpha) + offsetMeters * lateralCalibrationAlpha
+
+        // Clamp to ±0.15m
+        let clampedEMA = max(-lateralCalibrationClamp, min(lateralCalibrationClamp, lateralOffsetEMA))
+
+        // Apply to laneCenterOffsetX (propagates to camera + laneDetector via didSet)
+        let newOffset = laneCenterOffsetX + clampedEMA
+        let finalOffset = max(-0.2, min(0.2, newOffset))  // hard safety clamp
+
+        if abs(finalOffset - laneCenterOffsetX) > 0.001 {
+            laneCenterOffsetX = finalOffset
+            lastLateralCalibrationTime = CACurrentMediaTime()
+        }
     }
 
     // MARK: - Pre-Drive Setup

@@ -2133,4 +2133,18 @@ extension LaneDetector {
         }
         setTestLaneState(leftPoints: leftPoints, rightPoints: rightPoints, leftConfidence: 0.8, rightConfidence: 0.8)
     }
+
+    /// Returns the bottom X coordinate (at y ≈ 0.95) of the left lane, or nil if not available
+    internal func getLeftLaneBottomX() -> CGFloat? {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return internalLeftLanePoints.last?.x
+    }
+
+    /// Returns the bottom X coordinate (at y ≈ 0.95) of the right lane, or nil if not available
+    internal func getRightLaneBottomX() -> CGFloat? {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return internalRightLanePoints.last?.x
+    }
 }

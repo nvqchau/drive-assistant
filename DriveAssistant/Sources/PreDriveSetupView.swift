@@ -13,7 +13,6 @@ struct PreDriveSetupView: View {
     @State private var hardwareStatus: HardwareReadinessEvaluator.HardwareStatus?
     @State private var timer: Timer?
     @State private var showCompletion = false
-    @State private var hoodAlignmentConfirmed = false
     @State private var languagePreference: String = "vi-VN"
     @State private var unitsPreference: String = "metric"
     @State private var fcwSensitivity: Double = 0.7
@@ -280,130 +279,124 @@ struct PreDriveSetupView: View {
     private var mountAlignmentStep: some View {
         ScrollView {
             VStack(spacing: 24) {
-                // Horizon guide preview
-                VStack(spacing: 12) {
-                    Text(model.usesVietnamese ? "Căn chỉnh đường chân trời & Mũi xe" : "Align Horizon Line with Real Horizon")
-                        .font(.headline)
-                        .multilineTextAlignment(.center)
-
-                    Text(model.usesVietnamese
-                         ? "Gắn điện thoại lên kính chắn gió. Đường vàng phải khớp với đường chân trời thực. Điều chỉnh giá đỡ cho đến khi căn chỉnh."
-                         : "Mount phone on windshield. The yellow line should match the real horizon. Adjust mount until aligned.")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 16)
-
-                    // Horizon preview
-                    ZStack {
-                        Rectangle()
-                            .fill(Color.black)
-                            .frame(height: 200)
-                            .clipShape(RoundedRectangle(cornerRadius: 12))
-
-                        // Simulated horizon line
-                        HorizonAlignmentGuide(
-                            pitchOffset: model.motion.calibratedPitch,
-                            rollOffset: model.motion.calibratedRoll
-                        )
-                        .frame(height: 200)
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
-
-                        // Hood reference line
-                        VStack {
-                            Spacer()
-                            Rectangle()
-                                .fill(Color.white.opacity(0.5))
-                                .frame(height: 1)
-                            Text(model.usesVietnamese ? "Tham chiếu Nắp capo" : "Hood Reference")
-                                .font(.caption2)
-                                .foregroundStyle(.white.opacity(0.7))
-                                .padding(.bottom, 8)
-                        }
-                    }
-                    .frame(height: 200)
-                    .padding(.horizontal, 16)
-                }
-
-                // Calibration status
-                VStack(spacing: 12) {
-                    HStack {
-                        Image(systemName: model.motion.isAutoCalibrating ? "arrow.clockwise" : "checkmark.circle")
-                            .foregroundStyle(model.motion.isAutoCalibrated ? .green : .orange)
-                            .rotationEffect(.degrees(model.motion.isAutoCalibrating ? 360 : 0))
-                            .animation(model.motion.isAutoCalibrating ? .linear(duration: 1).repeatForever(autoreverses: false) : .default, value: model.motion.isAutoCalibrating)
-                        Text(model.motion.isAutoCalibrated
-                             ? (model.usesVietnamese ? "Đã hiệu chuẩn tự động" : "Auto-Calibrated")
-                             : (model.motion.isAutoCalibrating
-                                ? (model.usesVietnamese ? "Đang hiệu chuẩn tự động…" : "Auto-Calibrating…")
-                                : (model.usesVietnamese ? "Cần căn chỉnh thủ công" : "Manual Alignment Needed")))
-                            .font(.subheadline.weight(.medium))
-                        Spacer()
-                    }
-
-                    if model.motion.hasSavedMountProfile {
-                        Label(model.usesVietnamese ? "Đã phát hiện hồ sơ giá đỡ đã lưu" : "Saved Mount Profile Detected", systemImage: "checkmark.circle.fill")
-                            .font(.caption)
-                            .foregroundStyle(.green)
-                    }
-
-                    // Save Current Mount Angle button (for drivers parked in vehicle)
-                    Button {
-                        model.motion.saveCurrentMountAngle()
-                    } label: {
-                        Label(model.usesVietnamese ? "Lưu góc gắn hiện tại" : "Save Current Mount Angle", systemImage: "square.and.arrow.down")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-                    .padding(.horizontal, 20)
-
-                    if !model.motion.isAutoCalibrated && !model.motion.hasSavedMountProfile {
-                        Button {
-                            model.motion.startAutoCalibration()
-                        } label: {
-                            Label(model.usesVietnamese ? "Bắt đầu tự động hiệu chuẩn" : "Start Auto-Calibration", systemImage: "wand.and.stars")
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.large)
-                        .padding(.horizontal, 20)
-                    }
-                }
-                .padding(.horizontal, 20)
-
-                // Hood alignment confirmation
-                VStack(spacing: 12) {
-                    Toggle(isOn: $hoodAlignmentConfirmed) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(model.usesVietnamese ? "Xác nhận vị trí nắp capo" : "Hood Alignment Confirmed")
-                                .font(.subheadline.weight(.medium))
-                            Text(model.usesVietnamese
-                                 ? "Phần dưới của khung hình camera hiển thị nắp capo xe. Tham chiếu này dùng để hiệu chuẩn khoảng cách."
-                                 : "The bottom of the camera view shows the vehicle's hood. This reference is used for distance calibration.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .toggleStyle(.switch)
-                    .padding(.horizontal, 20)
-                }
-
-                // Complete Setup button (shown on final step)
-                Button {
-                    savePreferences()
-                    showCompletion = true
-                } label: {
-                    Text(model.usesVietnamese ? "Hoàn tất cài đặt" : "Complete Setup")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .padding(.horizontal, 20)
-                .padding(.top, 8)
+                horizonPreviewSection
+                calibrationStatusSection
+                hoodOffsetSection
+                completeSetupButton
             }
             .padding(.top, 16)
         }
+    }
+
+    private var horizonPreviewSection: some View {
+        VStack(spacing: 12) {
+            Text(model.usesVietnamese ? "Căn chỉnh đường chân trời & Mũi xe" : "Align Horizon Line with Real Horizon")
+                .font(.headline)
+                .multilineTextAlignment(.center)
+
+            Text(model.usesVietnamese
+                 ? "Gắn điện thoại lên kính chắn gió. Đường vàng phải khớp với đường chân trời thực. Điều chỉnh giá đỡ cho đến khi căn chỉnh."
+                 : "Mount phone on windshield. The yellow line should match the real horizon. Adjust mount until aligned.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 16)
+
+            // Horizon preview
+            ZStack {
+                Rectangle()
+                    .fill(Color.black)
+                    .frame(height: 200)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+
+                HorizonAlignmentGuide(
+                    pitchOffset: model.motion.calibratedPitch,
+                    rollOffset: model.motion.calibratedRoll
+                )
+                .frame(height: 200)
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+
+                VStack {
+                    Spacer()
+                    Rectangle().fill(Color.white.opacity(0.5)).frame(height: 1)
+                    Text(model.usesVietnamese ? "Tham chiếu Nắp capo" : "Hood Reference")
+                        .font(.caption2).foregroundStyle(.white.opacity(0.7)).padding(.bottom, 8)
+                }
+            }
+            .frame(height: 200).padding(.horizontal, 16)
+        }
+    }
+
+    private var calibrationStatusSection: some View {
+        VStack(spacing: 12) {
+            HStack {
+                Image(systemName: model.motion.isAutoCalibrating ? "arrow.clockwise" : "checkmark.circle")
+                    .foregroundStyle(model.motion.isAutoCalibrated ? .green : .orange)
+                    .rotationEffect(.degrees(model.motion.isAutoCalibrating ? 360 : 0))
+                    .animation(model.motion.isAutoCalibrating ? .linear(duration: 1).repeatForever(autoreverses: false) : .default, value: model.motion.isAutoCalibrating)
+                Text(model.motion.isAutoCalibrated
+                     ? (model.usesVietnamese ? "Đã hiệu chuẩn tự động" : "Auto-Calibrated")
+                     : (model.motion.isAutoCalibrating
+                        ? (model.usesVietnamese ? "Đang hiệu chuẩn tự động…" : "Auto-Calibrating…")
+                        : (model.usesVietnamese ? "Cần căn chỉnh thủ công" : "Manual Alignment Needed")))
+                    .font(.subheadline.weight(.medium))
+                Spacer()
+            }
+
+            if model.motion.hasSavedMountProfile {
+                Label(model.usesVietnamese ? "Đã phát hiện hồ sơ giá đỡ đã lưu" : "Saved Mount Profile Detected", systemImage: "checkmark.circle.fill")
+                    .font(.caption).foregroundStyle(.green)
+            }
+
+            Button { model.motion.saveCurrentMountAngle() } label: {
+                Label(model.usesVietnamese ? "Lưu góc gắn hiện tại" : "Save Current Mount Angle", systemImage: "square.and.arrow.down").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent).controlSize(.large).padding(.horizontal, 20)
+
+            if !model.motion.isAutoCalibrated && !model.motion.hasSavedMountProfile {
+                Button { model.motion.startAutoCalibration() } label: {
+                    Label(model.usesVietnamese ? "Bắt đầu tự động hiệu chuẩn" : "Start Auto-Calibration", systemImage: "wand.and.stars").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent).controlSize(.large).padding(.horizontal, 20)
+            }
+        }
+        .padding(.horizontal, 20)
+    }
+
+    private var hoodOffsetSection: some View {
+        VStack(spacing: 16) {
+            Text(model.usesVietnamese ? "Khoảng cách Camera - Nắp capo (Hood Offset)" : "Camera-to-Hood Offset")
+                .font(.headline).multilineTextAlignment(.center)
+
+            Text(model.usesVietnamese
+                 ? "Kéo thanh trượt để căn chỉnh khoảng cách từ camera đến mép nắp capo. Giá trị này dùng cho hiệu chuẩn khoảng cách FCW."
+                 : "Drag slider to set distance from camera to hood edge. This value calibrates FCW distance measurements.")
+                .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal, 16)
+
+            HoodOffsetDiagramView(hoodOffsetMeters: $model.hoodOffsetMeters, usesVietnamese: model.usesVietnamese)
+                .frame(height: 180).padding(.horizontal, 20)
+
+            VStack(spacing: 8) {
+                HStack {
+                    Text(model.usesVietnamese ? "Khoảng cách:" : "Distance:").font(.subheadline.weight(.medium))
+                    Spacer()
+                    Text(String(format: "%.1f m", model.hoodOffsetMeters)).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                }
+                Slider(value: $model.hoodOffsetMeters, in: 0.0...3.0, step: 0.1) {
+                    Text(model.usesVietnamese ? "Khoảng cách nắp capo" : "Hood Offset")
+                } minimumValueLabel: { Text("0.0 m").font(.caption2).foregroundStyle(.secondary) } maximumValueLabel: { Text("3.0 m").font(.caption2).foregroundStyle(.secondary) }
+                .tint(Color.accentColor)
+            }
+            .padding(.horizontal, 20).padding(.vertical, 12)
+            .background(Color(.secondarySystemGroupedBackground)).clipShape(RoundedRectangle(cornerRadius: 12)).padding(.horizontal, 20)
+        }
+    }
+
+    private var completeSetupButton: some View {
+        Button { savePreferences(); showCompletion = true } label: {
+            Text(model.usesVietnamese ? "Hoàn tất cài đặt" : "Complete Setup").frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.borderedProminent).controlSize(.large).padding(.horizontal, 20).padding(.top, 8)
     }
 
     // MARK: - Navigation Buttons
@@ -453,13 +446,12 @@ struct PreDriveSetupView: View {
                         .disabled(true)
                     }
                 } else if step == 2 {
-                    // Step 3 (Mount): Allow Next if hood alignment confirmed
+                    // Step 3 (Mount): Always allow Next (hood offset set via slider)
                     Button(model.usesVietnamese ? "Tiếp theo" : "Next") {
                         withAnimation { step += 1 }
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
-                    .disabled(!hoodAlignmentConfirmed)
                 }
             } else if step == totalSteps - 1 {
                 // Final step (Mount alignment): Complete Setup button shown in mount step
@@ -485,7 +477,6 @@ struct PreDriveSetupView: View {
         fcwSensitivity = UserDefaults.standard.double(forKey: "preDriveFCWSensitivity") == 0 ? 0.7 : UserDefaults.standard.double(forKey: "preDriveFCWSensitivity")
         ldwSensitivity = UserDefaults.standard.double(forKey: "preDriveLDWSensitivity") == 0 ? 0.6 : UserDefaults.standard.double(forKey: "preDriveLDWSensitivity")
         headlightReminderEnabled = UserDefaults.standard.bool(forKey: "preDriveHeadlightReminder")
-        hoodAlignmentConfirmed = model.motion.hasSavedMountProfile || model.motion.isAutoCalibrated
     }
 
     private func savePreferences() {
@@ -571,6 +562,189 @@ private struct HorizonAlignmentGuide: View {
             .foregroundStyle(.yellow)
             .rotationEffect(Angle(radians: angle), anchor: .center)
         }
+    }
+}
+
+/// Side-view diagram showing camera-to-hood/bumper offset with interactive slider
+private struct HoodOffsetDiagramView: View {
+    @Binding var hoodOffsetMeters: Double
+    let usesVietnamese: Bool
+
+    var body: some View {
+        GeometryReader { geo in
+            HoodOffsetDiagramContent(
+                width: geo.size.width,
+                height: geo.size.height,
+                hoodOffsetMeters: hoodOffsetMeters,
+                usesVietnamese: usesVietnamese
+            )
+        }
+        .background(Color(.systemGroupedBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(.systemGray4), lineWidth: 1))
+    }
+}
+
+private struct HoodOffsetDiagramContent: View {
+    let width: CGFloat
+    let height: CGFloat
+    let hoodOffsetMeters: Double
+    let usesVietnamese: Bool
+
+    private var layout: HoodOffsetLayout {
+        HoodOffsetLayout(width: width, height: height, hoodOffsetMeters: hoodOffsetMeters)
+    }
+
+    var body: some View {
+        ZStack {
+            // Ground + Car body
+            VStack(spacing: 0) {
+                Spacer()
+                Rectangle().fill(Color(.systemGray3)).frame(height: 2)
+                    .frame(width: width)
+                Rectangle().fill(Color(.systemBackground).opacity(0.8))
+                    .frame(width: layout.carWidth - 40, height: layout.groundY - layout.hoodY - 20)
+                    .overlay(Rectangle().fill(Color(.label)).frame(height: 2), alignment: .center)
+                Spacer().frame(height: 0)
+            }
+            .frame(width: width, height: height)
+            .overlay(
+                HStack {
+                    Spacer()
+                    // Wheels
+                    Circle().fill(Color(.label)).frame(width: 30, height: 30).offset(y: layout.groundY - height/2)
+                    Spacer()
+                    Circle().fill(Color(.label)).frame(width: 30, height: 30).offset(y: layout.groundY - height/2)
+                    Spacer()
+                }
+            )
+            .overlay(
+                HStack {
+                    Spacer()
+                    // Hood
+                    Rectangle().fill(Color(.systemBackground).opacity(0.8)).frame(width: 60, height: 20)
+                        .overlay(Rectangle().fill(Color(.label)).frame(height: 1), alignment: .center)
+                        .offset(x: layout.carLeft + 20 - width/2, y: layout.hoodY - height/2)
+                    Spacer()
+                }
+            )
+            .overlay(
+                HStack {
+                    Spacer()
+                    // Windshield
+                    Rectangle().fill(Color(.systemBackground).opacity(0.8)).frame(width: 40, height: 25)
+                        .overlay(Rectangle().fill(Color(.label)).frame(height: 1), alignment: .center)
+                        .offset(x: layout.cameraX - width/2, y: layout.cameraY - 12 - height/2)
+                    Spacer()
+                }
+            )
+            .overlay(
+                HStack {
+                    Spacer()
+                    // Camera
+                    Circle().fill(Color.accentColor).frame(width: 16, height: 16)
+                        .overlay(Image(systemName: "camera.fill").font(.system(size: 10, weight: .bold)).foregroundStyle(.white))
+                        .offset(x: layout.cameraX - width/2, y: layout.cameraY - height/2)
+                    Spacer()
+                }
+            )
+            .overlay(
+                HStack {
+                    Spacer()
+                    // Camera label
+                    Text(usesVietnamese ? "Camera" : "Camera").font(.caption2.weight(.medium)).foregroundStyle(.secondary)
+                        .offset(x: layout.cameraX - width/2, y: layout.cameraY - 22 - height/2)
+                    Spacer()
+                }
+            )
+            .overlay(
+                HStack {
+                    Spacer()
+                    // Hood reference
+                    Path { p in p.move(to: CGPoint(x: layout.carLeft + 5, y: layout.hoodY)); p.addLine(to: CGPoint(x: layout.carRight - 5, y: layout.hoodY)) }
+                        .stroke(style: StrokeStyle(lineWidth: 2, dash: [6, 4])).foregroundStyle(.orange)
+                        .offset(x: 0, y: layout.hoodY - height/2)
+                    Spacer()
+                }
+            )
+            .overlay(
+                HStack {
+                    Spacer()
+                    Text(usesVietnamese ? "Nắp capo / Bumper" : "Hood / Bumper").font(.caption2).foregroundStyle(.orange)
+                        .offset(x: layout.cameraX - width/2, y: layout.hoodY + 18 - height/2)
+                    Spacer()
+                }
+            )
+            .overlay(
+                HStack {
+                    Spacer()
+                    // Measurement
+                    Path { p in p.move(to: CGPoint(x: layout.cameraX + 30, y: layout.cameraY)); p.addLine(to: CGPoint(x: layout.cameraX + 30, y: layout.hoodY)) }
+                        .stroke(Color(.systemGray3), lineWidth: 1)
+                        .offset(x: 0, y: -height/2)
+                    Spacer()
+                }
+            )
+            .overlay(
+                HStack {
+                    Spacer()
+                    Circle().fill(Color.accentColor).frame(width: 10, height: 10)
+                        .offset(x: layout.cameraX + 30 - width/2, y: layout.offsetY - height/2)
+                    Spacer()
+                }
+            )
+            .overlay(
+                HStack {
+                    Spacer()
+                    Text(String(format: "%.1f m", hoodOffsetMeters)).font(.caption.monospacedDigit().weight(.semibold)).foregroundStyle(Color.accentColor)
+                        .offset(x: layout.cameraX + 65 - width/2, y: layout.offsetY - height/2)
+                    Spacer()
+                }
+            )
+            .overlay(
+                HStack {
+                    Spacer()
+                    Path { p in
+                        p.move(to: CGPoint(x: layout.cameraX + 25, y: layout.cameraY + 5))
+                        p.addLine(to: CGPoint(x: layout.cameraX + 35, y: layout.cameraY + 5))
+                        p.move(to: CGPoint(x: layout.cameraX + 25, y: layout.hoodY - 5))
+                        p.addLine(to: CGPoint(x: layout.cameraX + 35, y: layout.hoodY - 5))
+                    }.stroke(Color.accentColor, lineWidth: 2).offset(x: 0, y: -height/2)
+                    Spacer()
+                }
+            )
+        }
+    }
+}
+
+private struct HoodOffsetLayout {
+    let width: CGFloat
+    let height: CGFloat
+    let hoodOffsetMeters: Double
+
+    let carWidth: CGFloat
+    let carLeft: CGFloat
+    let carRight: CGFloat
+    let groundY: CGFloat
+    let hoodY: CGFloat
+    let cameraY: CGFloat
+    let cameraX: CGFloat
+    let offsetY: CGFloat
+
+    init(width: CGFloat, height: CGFloat, hoodOffsetMeters: Double) {
+        self.width = width
+        self.height = height
+        self.hoodOffsetMeters = hoodOffsetMeters
+
+        self.carWidth = width * 0.7
+        self.carLeft = (width - carWidth) / 2
+        self.carRight = carLeft + carWidth
+        self.groundY = height * 0.85
+        self.hoodY = groundY - 30
+        self.cameraY = hoodY - 50
+        self.cameraX = carLeft + carWidth * 0.5
+        let offsetRatio = min(max(hoodOffsetMeters / 3.0, 0.0), 1.0)
+        self.offsetY = cameraY - (cameraY - hoodY) * offsetRatio
     }
 }
 
