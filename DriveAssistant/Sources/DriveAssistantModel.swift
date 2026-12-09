@@ -317,6 +317,7 @@ final class DriveAssistantModel: ObservableObject {
         hudMirrorMode = defaults.bool(forKey: "hudMirrorMode")
         autoDebugScreenshotEnabled = defaults.object(forKey: "autoDebugScreenshotEnabled") as? Bool ?? true
         enableDefaultOutsideResidentialLimit = defaults.object(forKey: "enableDefaultOutsideResidentialLimit") as? Bool ?? true
+        isPreDriveSetupComplete = defaults.bool(forKey: "isPreDriveSetupComplete")
         if hudMirrorMode {
             savedBrightness = UIScreen.main.brightness
             UIScreen.main.brightness = 1.0
@@ -457,11 +458,8 @@ final class DriveAssistantModel: ObservableObject {
         }.store(in: &cancellables)
         $showHorizonGuide.dropFirst().sink { [weak self] enabled in
             self?.camera.setHorizonFilterEnabled(enabled)
-            if enabled {
-                self?.motion.start()
-            } else {
-                self?.motion.stop()
-            }
+            // Background auto-calibration runs continuously when model is started;
+            // showHorizonGuide only controls UI visibility of horizon line.
         }.store(in: &cancellables)
         $timeHeadway.dropFirst().sink { [weak self] _ in self?.updateAlertState() }.store(in: &cancellables)
         $distanceRuleMode.dropFirst().sink { [weak self] _ in self?.updateAlertState() }.store(in: &cancellables)
@@ -707,9 +705,7 @@ final class DriveAssistantModel: ObservableObject {
         Task { await diagnostics.record(type: "session_started", orientation: String(describing: UIDevice.current.orientation)) }
         camera.start()
         location.start()
-        if showHorizonGuide {
-            motion.start()
-        }
+        motion.start()  // Always run for background auto-calibration
         if enableLaneDetection {
             laneDetector.start()
         }
@@ -1184,8 +1180,47 @@ final class DriveAssistantModel: ObservableObject {
         let union = lhs.width * lhs.height + rhs.width * rhs.height - intersection.width * intersection.height
         return union > 0 ? intersection.width * intersection.height / union : 0
     }
-}
 
-private extension CGRect {
-    var area: CGFloat { width * height }
+    // MARK: - Pre-Drive Setup
+
+    @Published var isPreDriveSetupComplete: Bool = false {
+        didSet {
+            UserDefaults.standard.set(isPreDriveSetupComplete, forKey: "isPreDriveSetupComplete")
+        }
+    }
+
+    private var preDriveSetupCompletedAt: Date? {
+        get {
+            UserDefaults.standard.object(forKey: "preDriveSetupCompletedAt") as? Date
+        }
+        set {
+            UserDefaults.standard.set(newValue, forKey: "preDriveSetupCompletedAt")
+        }
+    }
+
+    func completePreDriveSetup() {
+        isPreDriveSetupComplete = true
+        preDriveSetupCompletedAt = Date()
+    }
+
+    func applyPreDrivePreferences(
+        language: String,
+        units: String,
+        fcwSensitivity: Double,
+        ldwSensitivity: Double,
+        headlightReminderEnabled: Bool
+    ) {
+        usesVietnamese = (language == "vi-VN")
+        // units: metric/imperial - could add a published property if needed
+        // For now, adjust sensitivity thresholds based on preference
+        // FCW sensitivity: map 0.3-1.0 to timeHeadway 1.5-3.0
+        timeHeadway = 1.5 + (1.0 - fcwSensitivity) * 1.5
+        // LDW sensitivity: map 0.3-1.0 to ldwsMinSpeedKmh 30-60
+        ldwsMinSpeedKmh = 30.0 + (1.0 - ldwSensitivity) * 30.0
+        self.headlightReminderEnabled = headlightReminderEnabled
+    }
+
+    var shouldShowPreDriveSetup: Bool {
+        !isPreDriveSetupComplete
+    }
 }

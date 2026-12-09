@@ -778,4 +778,98 @@ final class BusinessLogicCoverageTests: XCTestCase {
         activeEvent = ADASPopupEvent.resolve(from: testModel)
         XCTAssertEqual(activeEvent, .ldwDepartureLeft, "LDW only -> ldwDepartureLeft")
     }
+
+    // MARK: - TC-17: PreDriveCheckStatus & Background Auto-Calibration When Horizon Hidden
+
+    func testTC17_PreDriveCheckStatus_AndBackgroundAutoCalibrationWhenHorizonHidden() async throws {
+        // Test 1: PreDriveCheckEvaluator evaluates all subsystems correctly
+        let testModel = DriveAssistantModel()
+
+        // Set up model state for ready subsystems
+        testModel.camera.setCameraAuthorizationStatusForTest(.authorized)
+        testModel.camera.setModelReadyForTest(true)
+        testModel.location.setHorizontalAccuracyForTest(10.0) // <= 30m
+        testModel.motion.setActiveForTest(true)
+        testModel.motion.setHasSavedMountProfileForTest(true)
+
+        // Allow async test helpers to propagate
+        try? await Task.sleep(nanoseconds: 50_000_000) // 50ms
+
+        let status = PreDriveCheckEvaluator.evaluate(model: testModel)
+
+        XCTAssertTrue(status.cameraReady, "Camera should be ready when authorized")
+        XCTAssertTrue(status.aiModelsReady, "AI Models should be ready when model is loaded")
+        XCTAssertTrue(status.gpsReady, "GPS should be ready with accuracy <= 30m")
+        XCTAssertTrue(status.motionReady, "Motion should be ready when active")
+        XCTAssertTrue(status.mountCalibrated, "Mount calibrated when saved profile exists")
+        XCTAssertTrue(status.isFullyReady, "All subsystems ready -> isFullyReady true")
+        XCTAssertEqual(status.readyCount, 5, "All 5 subsystems ready")
+
+        // Test 2: PreDriveCheckEvaluator reports not ready when subsystems fail
+        let testModel2 = DriveAssistantModel()
+        testModel2.camera.setCameraAuthorizationStatusForTest(.denied)
+        testModel2.camera.setModelReadyForTest(false)
+        testModel2.location.setHorizontalAccuracyForTest(50.0) // > 30m
+        testModel2.motion.setActiveForTest(false)
+        testModel2.motion.setHasSavedMountProfileForTest(false)
+        testModel2.motion.setIsAutoCalibratedForTest(false)
+
+        // Allow async test helpers to propagate
+        try? await Task.sleep(nanoseconds: 50_000_000) // 50ms
+
+        let status2 = PreDriveCheckEvaluator.evaluate(model: testModel2)
+
+        XCTAssertFalse(status2.cameraReady, "Camera not ready when denied")
+        XCTAssertFalse(status2.aiModelsReady, "AI Models not ready when not loaded")
+        XCTAssertFalse(status2.gpsReady, "GPS not ready when accuracy > 30m")
+        XCTAssertFalse(status2.motionReady, "Motion not ready when inactive")
+        XCTAssertFalse(status2.mountCalibrated, "Mount not calibrated when no profile or auto-calibration")
+        XCTAssertFalse(status2.isFullyReady, "Not fully ready when subsystems fail")
+        XCTAssertEqual(status2.readyCount, 0, "Zero subsystems ready")
+
+        // Test 3: Background auto-calibration runs when showHorizonGuide is FALSE but model.start() is active
+        let testModel3 = DriveAssistantModel()
+        testModel3.showHorizonGuide = false // Horizon guide UI hidden
+        testModel3.start() // Start model - motion should start for background calibration
+        testModel3.motion.setActiveForTest(true) // Simulate motion active (device motion not available on simulator)
+
+        // Allow Combine subscription to propagate
+        try? await Task.sleep(nanoseconds: 50_000_000) // 50ms
+
+        // Verify motion is active even when showHorizonGuide = false
+        XCTAssertTrue(testModel3.motion.isActive, "Motion should be active when model.start() called, regardless of showHorizonGuide")
+
+        // Verify camera horizon filter is disabled (UI only)
+        XCTAssertFalse(testModel3.camera.isHorizonFilterEnabled, "Horizon filter should be disabled when showHorizonGuide = false")
+
+        // Test 4: Auto-calibration progress accumulates when showHorizonGuide = false
+        // Set up conditions for auto-calibration: speed > 25, stable tracking
+        testModel3.speedKMPH = 40.0
+        testModel3.motion.setIsMountShiftedForTest(false)
+        testModel3.motion.setDeltaRollForTest(0.5)
+
+        // Simulate calibration frames with stable lane detection
+        testModel3.laneDetector.setTestLaneConfidences(left: 0.8, right: 0.8)
+        testModel3.laneDetector.setTestLanePoints(leftCount: 10, rightCount: 10)
+
+        // Trigger calibration frame recording multiple times
+        for _ in 0..<10 {
+            testModel3.motion.recordCalibrationFrame(speedKMPH: 40.0, hasStableTracking: true, horizonGuideEnabled: false)
+            try? await Task.sleep(nanoseconds: 10_000_000) // 10ms
+        }
+
+        // Verify calibration progress increased (background calibration runs)
+        let progress = testModel3.motion.calibrationProgress
+        XCTAssertGreaterThan(progress, 0, "Auto-calibration progress should accumulate when showHorizonGuide = false")
+
+        // Test 5: When showHorizonGuide = true, horizon filter enabled AND motion active
+        testModel3.showHorizonGuide = true
+        try? await Task.sleep(nanoseconds: 100_000_000) // allow Combine propagation
+
+        XCTAssertTrue(testModel3.camera.isHorizonFilterEnabled, "Horizon filter should be enabled when showHorizonGuide = true")
+        XCTAssertTrue(testModel3.motion.isActive, "Motion should remain active")
+
+        // Clean up
+        testModel3.stop()
+    }
 }

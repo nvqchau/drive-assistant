@@ -42,6 +42,19 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         }
     }
 
+    // Test helpers for authorization and model ready state
+    func setCameraAuthorizationStatusForTest(_ status: AVAuthorizationStatus) {
+        DispatchQueue.main.async {
+            self.cameraAuthorizationStatus = status
+        }
+    }
+
+    func setModelReadyForTest(_ ready: Bool) {
+        DispatchQueue.main.async {
+            self.isModelReady = ready
+        }
+    }
+
     // Static cache for shared VNCoreMLModel (loaded once per process)
     private static var sharedVisionModel: VNCoreMLModel?
     private static let modelLock = NSLock()
@@ -188,7 +201,7 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         return horizonY
     }
 
-    private var isHorizonFilterEnabled: Bool {
+    var isHorizonFilterEnabled: Bool {
         horizonLock.lock()
         defer { horizonLock.unlock() }
         return horizonFilterEnabled

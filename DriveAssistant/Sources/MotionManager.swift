@@ -35,6 +35,7 @@ final class MotionManager: ObservableObject {
     // Auto-calibration progress (0...100)
     @Published var calibrationProgress: Int = 0
     @Published var isAutoCalibrated: Bool = false
+    @Published var isAutoCalibrating: Bool = false
 
     // Mount shift detection
     @Published var isMountShifted: Bool = false
@@ -77,14 +78,24 @@ final class MotionManager: ObservableObject {
         learnedHorizonOffset = 0.0
         calibrationProgress = 0
         isAutoCalibrated = false
+        isAutoCalibrating = false
         isMountShifted = false
         mountShiftStartTime = nil
         computeDeltasAndHorizon()
     }
 
+    /// Start auto-calibration process (triggered from UI)
+    func startAutoCalibration() {
+        isAutoCalibrating = true
+        // Auto-calibration runs in recordCalibrationFrame during driving
+        // This just sets the flag to indicate user initiated it
+    }
+
     /// Call from DriveAssistantModel when a valid calibration frame is processed during driving
+    /// horizonGuideEnabled is kept for API compatibility but no longer gates calibration;
+    /// background auto-calibration runs whenever model is started (isActive == true)
     func recordCalibrationFrame(speedKMPH: Double, hasStableTracking: Bool, horizonGuideEnabled: Bool) {
-        guard horizonGuideEnabled && isActive && speedKMPH > 25.0 && abs(deltaRoll) < 2.0 && hasStableTracking else {
+        guard isActive && speedKMPH > 25.0 && abs(deltaRoll) < 2.0 && hasStableTracking else {
             return
         }
 
@@ -205,6 +216,40 @@ final class MotionManager: ObservableObject {
         pitchDegrees = pitch
         // yaw is not used in current implementation but kept for API compatibility
         computeDeltasAndHorizon()
+    }
+
+    // Test helpers for testability
+    func setActiveForTest(_ active: Bool) {
+        DispatchQueue.main.async {
+            self.isActive = active
+        }
+    }
+
+    func setHasSavedMountProfileForTest(_ value: Bool) {
+        DispatchQueue.main.async {
+            self.hasSavedMountProfile = value
+        }
+    }
+
+    func setIsAutoCalibratedForTest(_ value: Bool) {
+        DispatchQueue.main.async {
+            self.isAutoCalibrated = value
+            if value {
+                self.calibrationProgress = 100
+            }
+        }
+    }
+
+    func setIsMountShiftedForTest(_ value: Bool) {
+        DispatchQueue.main.async {
+            self.isMountShifted = value
+        }
+    }
+
+    func setDeltaRollForTest(_ value: Double) {
+        DispatchQueue.main.async {
+            self.deltaRoll = value
+        }
     }
 
     deinit {

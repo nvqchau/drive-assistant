@@ -2098,4 +2098,39 @@ extension LaneDetector {
             }
         }
     }
+
+    // Test helpers for testability
+    internal func setTestLaneConfidences(left: Float, right: Float) {
+        stateLock.lock()
+        internalLeftLaneConfidence = left
+        internalRightLaneConfidence = right
+        stateLock.unlock()
+
+        if Thread.isMainThread {
+            stateLock.lock()
+            leftLaneConfidence = internalLeftLaneConfidence
+            rightLaneConfidence = internalRightLaneConfidence
+            isLaneDetectionActive = internalLeftLaneConfidence > 0.5 || internalRightLaneConfidence > 0.5
+            stateLock.unlock()
+        } else {
+            DispatchQueue.main.async { [weak self] in
+                self?.stateLock.lock()
+                self?.leftLaneConfidence = self?.internalLeftLaneConfidence ?? 0
+                self?.rightLaneConfidence = self?.internalRightLaneConfidence ?? 0
+                self?.isLaneDetectionActive = (self?.internalLeftLaneConfidence ?? 0) > 0.5 || (self?.internalRightLaneConfidence ?? 0) > 0.5
+                self?.stateLock.unlock()
+            }
+        }
+    }
+
+    internal func setTestLanePoints(leftCount: Int, rightCount: Int) {
+        // Create dummy points with correct counts
+        let leftPoints = (0..<leftCount).map { i in
+            CGPoint(x: 0.2 + 0.3 * Double(i) / Double(max(1, leftCount - 1)), y: 0.4 + 0.5 * Double(i) / Double(max(1, leftCount - 1)))
+        }
+        let rightPoints = (0..<rightCount).map { i in
+            CGPoint(x: 0.7 + 0.3 * Double(i) / Double(max(1, rightCount - 1)), y: 0.4 + 0.5 * Double(i) / Double(max(1, rightCount - 1)))
+        }
+        setTestLaneState(leftPoints: leftPoints, rightPoints: rightPoints, leftConfidence: 0.8, rightConfidence: 0.8)
+    }
 }

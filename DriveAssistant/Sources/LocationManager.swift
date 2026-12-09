@@ -13,6 +13,13 @@ final class LocationManager: NSObject, ObservableObject, CLLocationManagerDelega
             self.isAstronomicalNight = value
         }
     }
+
+    // Test helper for horizontal accuracy
+    func setHorizontalAccuracyForTest(_ accuracy: CLLocationAccuracy) {
+        DispatchQueue.main.async {
+            self.horizontalAccuracy = accuracy
+        }
+    }
     @Published var lastValidLocation: CLLocation? = nil
     @MainActor let roadMetadata = RoadMetadataService()
     let manager = CLLocationManager()
