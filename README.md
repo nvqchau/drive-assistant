@@ -88,6 +88,15 @@
 - **Level indicator:** Green when `ΔRoll ≤ 1.5°` and `ΔPitch ≤ 3.0°`.
 - **Dynamic effective horizon:** Gyro baseline + slow EMA (`α = 0.02`) toward vision-inferred horizon during straight driving, clamped to `±0.06` of gyro baseline.
 - **Horizon overlay:** Dashed line with center text showing `R/P` deltas or `MOUNT ALIGNED` / `0.0° LEVEL`.
+- **Horizon guide toggle:** `showHorizonGuide` defaults to `false` (clean HUD like DriveDeck xADAS); controls only `HorizonOverlay` visibility on HUD. Horizon filter and motion stay active continuously for background auto-calibration regardless of this setting.
+
+### Pre-Drive System Check & Mount Calibration Wizard
+- **Automatic first-launch presentation:** On first app launch, a full-screen 3-step wizard appears (`PreDriveSetupView` via `shouldShowPreDriveSetup` binding). Returning drivers go straight to the clean HUD.
+- **Re-openable from Settings:** "Kiểm tra & Cấu hình ban đầu" / "Pre-Drive System Check" button in Settings → Pre-Drive Check section.
+- **Step 1 — Hardware & AI Check:** Live green/amber checklist for Camera authorization, AI model readiness (YOLOv8 86-class + UFLDv2), GPS accuracy (≤ 30 m), Motion sensors (10 Hz gravity-vector), and Mount calibration (saved profile or auto-calibrated).
+- **Step 2 — Windshield Mount & Hood Alignment:** Mini camera preview with live `HorizonAlignmentGuide` (yellow dashed line at calibrated pitch/roll), hood reference line, auto-calibration start button, and hood alignment confirmation toggle.
+- **Step 3 — Vietnamese ADAS Preferences:** Language (VI/EN), Units (Metric/Imperial), FCW/LDW sensitivity sliders, Low-light headlight reminder toggle. Saves preferences and marks setup complete.
+- **Readiness evaluator:** `PreDriveCheckEvaluator` struct evaluates all 5 subsystems in real time; `isFullyReady` and `readyCount` drive Step 1 completion gate.
 
 ### In-drive auto-calibration
 - **Progress tracking:** While driving straight (`> 25 km/h`, `ΔRoll < 2°`) with a stable lead vehicle or confident lane lines, calibration progress increments `~2%` per valid frame (visible in HUD as `"Đang tự hiệu chỉnh X%"` / `"Auto-calibrating X%"` in cyan).
@@ -121,7 +130,7 @@
 - **Eco Black HUD:** Replaces live video with black background to reduce power and heat.
 - **Glass effect:** Ultra-thin material cards/pills with night-dim variant.
 - **Screenshot capture:** Flash animation + composites live camera frame + HUD overlay into Photos library. **Fixed black background:** Captures HUD layer into transparent `UIImage` (`format.opaque = false`) via `UIGraphicsImageRendererFormat`, saves/restores `window.backgroundColor` and `rootViewController?.view.backgroundColor = .clear`, then composites `cameraImage` (aspectFill) + `hudImage`. **Silent auto-capture** (no flash/alert) on critical alerts and anomaly events via `debugCaptureTrigger`.
-- Settings expose: Distance rule, calibration factor, hood offset, lane center offset, time headway, road condition, language (VI/EN), voice alerts, LDWS enable + speed threshold, display theme, mirror mode, Eco HUD, glass effect, horizon guide, out-of-lane vehicles, mount calibration save/reset.
+- Settings expose: Distance rule, calibration factor, hood offset, lane center offset, time headway, road condition, language (VI/EN), voice alerts, LDWS enable + speed threshold, display theme, mirror mode, Eco HUD, glass effect, horizon guide (defaults off for clean HUD), out-of-lane vehicles, mount calibration save/reset, and **Pre-Drive System Check** button to re-open the 3-step setup wizard anytime.
 - **TSR Settings:** "Speed Sign Recognition" toggle (default on) + "Overspeed tolerance" slider `0–10 km/h`.
 - **Stop-and-Go Settings:** "Lead Vehicle Departure Alert" toggle (default on).
 - **Diagnostics Settings:** "Auto-Capture Debug Snapshots" toggle (default on, persisted) — auto-captures silent screenshots on `oncoming_lane_suspect`, `oncoming_closing_speed_spike`, and critical alerts (shared 5 s cooldown).
@@ -170,21 +179,23 @@ DriveAssistant/
     ├── Assets.xcassets
     ├── Info.plist                      # Camera/location usage, landscape support, launch screen
     └── Sources/
-        ├── DriveAssistantApp.swift     # SwiftUI app lifecycle and idle-timer control
-        ├── DriveAssistantModel.swift   # Observable state, rule engine, EMA/TTC, alert decisions, theme, TSR/stop-and-go logic
-        ├── CameraManager.swift         # Capture session, Vision inference, tracking, thermal guard, brightness, TSR gate, video replay (AVPlayer + 15 FPS CADisplayLink)
-        ├── CameraPreview.swift         # AVCaptureVideoPreviewLayer-backed SwiftUI view + AVPlayerLayer replay overlay
-        ├── ContentView.swift           # HUD (GPSSpeedPill 64×64 circular, SpeedLimitSignBadge 38×38, SpeedCameraHUDPill, RuleWeatherPill consolidated), lane carpet, horizon, TwoHousesView (ZStack), screenshot, timestamp bottom-right, controls
-        ├── SettingsView.swift          # Runtime settings, mount calibration, diagnostics export/clear, PhotosPicker video replay
-        ├── LocationManager.swift       # When-in-use GPS speed/accuracy, astronomical night, weather trigger, OSM road metadata trigger
-        ├── WeatherService.swift        # Rate-limited Open-Meteo dry/wet lookup
-        ├── AlertManager.swift          # Cooldowns, system sounds, Vietnamese speech, synthesized chimes (AVAudioEngine), speed camera 3-tone alert
-        ├── DiagnosticsLogStore.swift   # Persistent daily JSONL logging + in-memory ring buffer (5000), eventPublisher, export/clear (FileHandle leak fixed)
-        ├── LaneDetector.swift          # UFLDv2 CoreML row-anchor inference (ANE) + Vision contours fallback, stride-based tensor parsing, EMA+grace, single-line synthesis, LDWS
-        ├── MotionManager.swift         # CMMotionManager gravity-vector attitude, mount profile, horizon calibration, mount-shift (2 s @ 3.5°)
-        ├── RoadMetadataService.swift   # Overpass API (OSM) road-type lookup for TT38: oneway, dual_carriageway, lanes, maxspeed, landuse, admin_level=8
-        ├── SpeedCameraStore.swift      # 4-tier hybrid: Tier 0 user-pinned, Tier 1 bundled, Tier 2 GitHub OTA, Tier 3 Overpass auto-learning; 500m/±35° proximity, dedup 50m
-        └── TrafficSignDetector.swift   # Shared observations from unified model, hybrid YOLO+OCR, confirmation state, advisory badge
+        ├── DriveAssistantApp.swift         # SwiftUI app lifecycle and idle-timer control
+        ├── DriveAssistantModel.swift       # Observable state, rule engine, EMA/TTC, alert decisions, theme, TSR/stop-and-go logic, pre-drive setup
+        ├── CameraManager.swift             # Capture session, Vision inference, tracking, thermal guard, brightness, TSR gate, video replay (AVPlayer + 15 FPS CADisplayLink)
+        ├── CameraPreview.swift             # AVCaptureVideoPreviewLayer-backed SwiftUI view + AVPlayerLayer replay overlay
+        ├── ContentView.swift               # HUD (GPSSpeedPill 64×64 circular, SpeedLimitSignBadge 38×38, SpeedCameraHUDPill, RuleWeatherPill consolidated), lane carpet, horizon, TwoHousesView (ZStack), screenshot, timestamp bottom-right, controls, PreDriveSetupView presentation
+        ├── SettingsView.swift              # Runtime settings, mount calibration, diagnostics export/clear, PhotosPicker video replay, Pre-Drive Check button
+        ├── LocationManager.swift           # When-in-use GPS speed/accuracy, astronomical night, weather trigger, OSM road metadata trigger
+        ├── WeatherService.swift            # Rate-limited Open-Meteo dry/wet lookup
+        ├── AlertManager.swift              # Cooldowns, system sounds, Vietnamese speech, synthesized chimes (AVAudioEngine), speed camera 3-tone alert
+        ├── DiagnosticsLogStore.swift       # Persistent daily JSONL logging + in-memory ring buffer (5000 events), eventPublisher, export/clear (FileHandle leak fixed)
+        ├── LaneDetector.swift              # UFLDv2 CoreML row-anchor inference (ANE) + Vision contours fallback, stride-based tensor parsing, EMA+grace, single-line synthesis, LDWS
+        ├── MotionManager.swift             # CMMotionManager gravity-vector attitude, mount profile, horizon calibration, mount-shift (2 s @ 3.5°), background auto-calibration
+        ├── PreDriveCheckEvaluator.swift    # System readiness evaluator: camera, AI models, GPS, motion, mount calibration → isFullyReady/readyCount
+        ├── PreDriveSetupView.swift         # 3-step wizard: Hardware & AI Check, Windshield Mount & Hood Alignment, Vietnamese ADAS Preferences
+        ├── RoadMetadataService.swift       # Overpass API (OSM) road-type lookup for TT38: oneway, dual_carriageway, lanes, maxspeed, landuse, admin_level=8
+        ├── SpeedCameraStore.swift          # 4-tier hybrid: Tier 0 user-pinned, Tier 1 bundled, Tier 2 GitHub OTA, Tier 3 Overpass auto-learning; 500m/±35° proximity, dedup 50m
+        └── TrafficSignDetector.swift       # Shared observations from unified model, hybrid YOLO+OCR, confirmation state, advisory badge
 ```
 
 The app intentionally avoids a separate distance manager: `CameraManager` owns Vision and tracking outputs, `LaneDetector` owns lane geometry, `MotionManager` owns horizon alignment, `TrafficSignDetector` owns TSR (shared observations from unified model), `RoadMetadataService` owns OSM/TT38 logic, while `DriveAssistantModel` combines those outputs with GPS, road condition, settings, and alert state.
@@ -243,7 +254,7 @@ xcodebuild test \
 ---
 
 ### Testing & Code Coverage
-- **144 unit tests** across 10 suites: `BusinessLogicCoverageTests`, `ByteTrackerTests`, `ConcurrencyTests`, `FCWAndStopAndGoTests`, `LaneAndMotionTests`, `RoadMetadataParsingTests`, `SpeedCameraTests`, `TT38AndTSRPrecedenceTests`, `TrafficSignDetectorProcessObservationsTests`, `VideoReplayTests`, `VisionFixtureTests`.
+- **169 unit tests** across 10 suites: `BusinessLogicCoverageTests`, `ByteTrackerTests`, `ConcurrencyTests`, `FCWAndStopAndGoTests`, `LaneAndMotionTests`, `RoadMetadataParsingTests`, `SpeedCameraTests`, `TT38AndTSRPrecedenceTests`, `TrafficSignDetectorProcessObservationsTests`, `VideoReplayTests`, `VisionFixtureTests`.
 - **Key coverage tests (`BusinessLogicCoverageTests`):**
   - `TC01`: Manual speed sign tap clear → reverts to TT38 statutory
   - `TC02`: 3-tier auto display theme fallback (camera → astronomical → clock)
@@ -255,6 +266,7 @@ xcodebuild test \
   - `TC08`: LocationManager indoor stationary, outdoor moving, inaccurate fix isolation
   - `TC09`: DiagnosticsLogStore record/export/clear with FileHandle leak fix + daily-log isolation
   - `TC10`: Speed Camera HUD pill & Settings toggle (pin action, persistence)
+  - `TC17`: `PreDriveCheckStatus` all 5 subsystems ready/not ready; background auto-calibration & motion active when `showHorizonGuide == false`; horizon filter stays enabled; `PreDriveSetupView` mounted in `UIHostingController` + `UIWindow` with layer visibility assertions and proper teardown
 - **Speed Camera Tests (`SpeedCameraTests`):** 17 tests covering distance threshold, heading cone (`±35°`), zero-distance bearing fix (`≤ 25 m` uses vehicle course vs camera heading), cooldown, multiple cameras, two-way nil-heading, hybrid payload parsing (versioned OTA + flat array + Overpass), and user-pinned camera persistence & proximity detection.
 - **Actor concurrency:** `ConcurrencyTests.testDiagnosticsLogStoreConcurrentWritesAndClear()` validates `DiagnosticsLogStore` actor isolation with `await store.record()` / `await store.clear()` in parallel `Task.detached` calls.
 - **Test isolation:** `LaneAndMotionTests.setUp()` resets `MotionManager` `@AppStorage` profile to prevent cross-test pollution.
@@ -269,11 +281,12 @@ xcodebuild test \
 3. Verify the HUD shows **✓ Mount aligned** (green) and the horizon line matches the visual horizon.
 
 ### In-drive auto-calibration (recommended)
-1. Ensure **Show Horizon Guide** is enabled in Settings → **Interface**.
+1. **Horizon Guide toggle no longer required** — `MotionManager` runs continuously at 10 Hz whenever `DriveAssistantModel.start()` is called (app active), regardless of `showHorizonGuide` setting.
 2. Drive straight on a level road at `> 25 km/h` with a visible lead vehicle or clear lane markings.
 3. Watch the Distance card: it shows `"Auto-calibrating X%"` (cyan) as progress increases.
 4. At `100%`, the mount angle and horizon offset are automatically saved. The HUD shows **✓ Mount aligned** (green) on next launch.
 5. If the mount shifts (`"⚠ Mount shifted"` appears), simply drive straight again — it will auto-recalibrate once settled.
+6. Optionally enable **Show Horizon Guide** in Settings → **Interface** to see the dashed horizon line on HUD for visual verification (clean HUD default is off, like DriveDeck xADAS).
 
 ### Distance calibration
 1. Park about one car length (`4.5–5.0 m`) behind a standard sedan.
