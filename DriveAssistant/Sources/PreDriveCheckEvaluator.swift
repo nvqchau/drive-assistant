@@ -1,6 +1,7 @@
 import Foundation
 import CoreLocation
 import SwiftUI
+import Metal
 
 /// Evaluates live system readiness for the Pre-Drive Setup wizard.
 /// Reads directly from `DriveAssistantModel` subsystems (CameraManager, MotionManager, LocationManager).
@@ -13,6 +14,11 @@ struct PreDriveCheckEvaluator {
         let gpsReady: Bool
         let motionReady: Bool
         let mountCalibrated: Bool
+
+        // AI Compute Engine & Thermal
+        let metalGPUAvailable: Bool
+        let computeAcceleratorLabel: String
+        let isThermalHealthy: Bool
 
         /// Overall readiness: all subsystems green.
         var isFullyReady: Bool {
@@ -35,12 +41,27 @@ struct PreDriveCheckEvaluator {
         let motionReady = model.motion.isActive
         let mountCalibrated = model.motion.hasSavedMountProfile || model.motion.isAutoCalibrated
 
+        // AI Compute Engine detection
+        let metalDevice = MTLCreateSystemDefaultDevice()
+        let metalGPUAvailable = metalDevice != nil
+        #if targetEnvironment(simulator)
+        let computeAcceleratorLabel = "CPU Simulation"
+        #else
+        let computeAcceleratorLabel = "Apple Neural Engine + Metal GPU"
+        #endif
+
+        // Thermal health
+        let isThermalHealthy = ProcessInfo.processInfo.thermalState != .critical
+
         return PreDriveCheckStatus(
             cameraReady: cameraReady,
             aiModelsReady: aiModelsReady,
             gpsReady: gpsReady,
             motionReady: motionReady,
-            mountCalibrated: mountCalibrated
+            mountCalibrated: mountCalibrated,
+            metalGPUAvailable: metalGPUAvailable,
+            computeAcceleratorLabel: computeAcceleratorLabel,
+            isThermalHealthy: isThermalHealthy
         )
     }
 }

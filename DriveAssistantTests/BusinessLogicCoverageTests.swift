@@ -805,6 +805,10 @@ final class BusinessLogicCoverageTests: XCTestCase {
         XCTAssertTrue(status.isFullyReady, "All subsystems ready -> isFullyReady true")
         XCTAssertEqual(status.readyCount, 5, "All 5 subsystems ready")
 
+        // AI Compute Engine & Thermal
+        XCTAssertFalse(status.computeAcceleratorLabel.isEmpty, "computeAcceleratorLabel should be non-empty")
+        XCTAssertTrue(status.isThermalHealthy, "isThermalHealthy should be true on test device")
+
         // Test 2: PreDriveCheckEvaluator reports not ready when subsystems fail
         let testModel2 = DriveAssistantModel()
         testModel2.camera.setCameraAuthorizationStatusForTest(.denied)

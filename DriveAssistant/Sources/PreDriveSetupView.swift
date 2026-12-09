@@ -196,17 +196,39 @@ struct PreDriveSetupView: View {
                 // Motion
                 CheckRow(
                     icon: "gyroscope",
-                    title: "Motion Sensors",
-                    subtitle: "10 Hz gravity-vector attitude",
+                    title: model.usesVietnamese ? "Cảm biến chuyển động" : "Motion Sensors",
+                    subtitle: model.usesVietnamese ? "Vector trọng lực 10 Hz" : "10 Hz gravity-vector attitude",
                     status: checkStatus?.motionReady ?? false,
                     isChecking: checkStatus == nil
                 )
 
+                // AI Compute Engine
+                if let status = checkStatus {
+                    CheckRow(
+                        icon: "cpu",
+                        title: model.usesVietnamese ? "Bộ xử lý AI (ANE / GPU)" : "AI Compute Engine",
+                        subtitle: status.computeAcceleratorLabel,
+                        status: status.metalGPUAvailable,
+                        isChecking: false
+                    )
+                }
+
+                // Thermal Status
+                if let status = checkStatus {
+                    CheckRow(
+                        icon: "thermometer",
+                        title: model.usesVietnamese ? "Trạng thái nhiệt" : "Thermal Status",
+                        subtitle: status.isThermalHealthy ? (model.usesVietnamese ? "Mát / Nominal" : "Nominal") : (model.usesVietnamese ? "Ấm / Warm" : "Warm"),
+                        status: status.isThermalHealthy,
+                        isChecking: false
+                    )
+                }
+
                 // Mount Calibration
                 CheckRow(
                     icon: "iphone.gen3.radiowaves.left.and.right",
-                    title: "Mount Calibration",
-                    subtitle: "Saved profile or auto-calibrated horizon",
+                    title: model.usesVietnamese ? "Hiệu chuẩn giá đỡ" : "Mount Calibration",
+                    subtitle: model.usesVietnamese ? "Hồ sơ đã lưu hoặc tự động hiệu chuẩn" : "Saved profile or auto-calibrated horizon",
                     status: checkStatus?.mountCalibrated ?? false,
                     isChecking: checkStatus == nil
                 )
