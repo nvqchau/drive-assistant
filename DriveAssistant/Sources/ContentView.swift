@@ -655,6 +655,12 @@ struct ContentView: View {
                 CameraPermissionBanner()
             }
         }
+        .fullScreenCover(isPresented: Binding(
+            get: { model.shouldShowPreDriveSetup },
+            set: { if !$0 { model.completePreDriveSetup() } }
+        )) {
+            PreDriveSetupView(model: model)
+        }
         .overlay(alignment: .topTrailing) {
             if screenshotFlash {
                 Color.white.opacity(0.3)

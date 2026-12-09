@@ -839,8 +839,8 @@ final class BusinessLogicCoverageTests: XCTestCase {
         // Verify motion is active even when showHorizonGuide = false
         XCTAssertTrue(testModel3.motion.isActive, "Motion should be active when model.start() called, regardless of showHorizonGuide")
 
-        // Verify camera horizon filter is disabled (UI only)
-        XCTAssertFalse(testModel3.camera.isHorizonFilterEnabled, "Horizon filter should be disabled when showHorizonGuide = false")
+        // Verify camera horizon filter is ENABLED (background auto-calibration runs continuously)
+        XCTAssertTrue(testModel3.camera.isHorizonFilterEnabled, "Horizon filter should be enabled when showHorizonGuide = false (background auto-calibration)")
 
         // Test 4: Auto-calibration progress accumulates when showHorizonGuide = false
         // Set up conditions for auto-calibration: speed > 25, stable tracking
@@ -869,7 +869,31 @@ final class BusinessLogicCoverageTests: XCTestCase {
         XCTAssertTrue(testModel3.camera.isHorizonFilterEnabled, "Horizon filter should be enabled when showHorizonGuide = true")
         XCTAssertTrue(testModel3.motion.isActive, "Motion should remain active")
 
+        // Test 6: UIHostingController rendering assertion for PreDriveSetupView
+        let window = UIWindow(frame: UIScreen.main.bounds)
+        let hostingController = UIHostingController(rootView: PreDriveSetupView(model: testModel3))
+        window.rootViewController = hostingController
+        window.makeKeyAndVisible()
+        hostingController.view.layoutIfNeeded()
+
+        // Verify root view and child layers are visible with non-zero frames
+        XCTAssertFalse(hostingController.view.layer.isHidden, "Hosting controller root layer should not be hidden")
+        XCTAssertTrue(hostingController.view.layer.frame.width > 0 && hostingController.view.layer.frame.height > 0, "Hosting controller root layer should have non-zero frame")
+
+        // Find PreDriveSetupView content layer (navigation stack content)
+        let sublayers = hostingController.view.layer.sublayers ?? []
+        var foundContentLayer = false
+        for layer in sublayers {
+            if layer.frame.width > 0 && layer.frame.height > 0 && !layer.isHidden {
+                foundContentLayer = true
+                break
+            }
+        }
+        XCTAssertTrue(foundContentLayer, "PreDriveSetupView should have visible content layer with non-zero frame")
+
         // Clean up
+        window.isHidden = true
+        window.rootViewController = nil
         testModel3.stop()
     }
 }

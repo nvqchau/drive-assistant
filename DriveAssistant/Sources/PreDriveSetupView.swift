@@ -7,6 +7,7 @@ import Combine
 /// Step 3 – Vietnamese ADAS Preferences
 struct PreDriveSetupView: View {
     @ObservedObject var model: DriveAssistantModel
+    @Environment(\.dismiss) private var dismiss
     @State private var step: Int = 0
     @State private var checkStatus: PreDriveCheckEvaluator.PreDriveCheckStatus?
     @State private var timer: Timer?
@@ -52,6 +53,7 @@ struct PreDriveSetupView: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Skip") {
                         model.completePreDriveSetup()
+                        dismiss()
                     }
                 }
             }
@@ -62,7 +64,7 @@ struct PreDriveSetupView: View {
             .onDisappear {
                 timer?.invalidate()
             }
-            .fullScreenCover(isPresented: $showCompletion) {
+            .fullScreenCover(isPresented: $showCompletion, onDismiss: { dismiss() }) {
                 PreDriveCompletionView(model: model)
             }
         }

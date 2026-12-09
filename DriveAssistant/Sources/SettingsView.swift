@@ -9,10 +9,19 @@ struct SettingsView: View {
     @State private var isClearConfirmationPresented = false
     @State private var selectedVideoItem: PhotosPickerItem?
     @State private var isProcessingVideo = false
+    @State private var showPreDriveSetup = false
 
     var body: some View {
         NavigationView {
             Form {
+                Section(model.usesVietnamese ? "Kiểm tra trước khi lái" : "Pre-Drive Check") {
+                    Button {
+                        showPreDriveSetup = true
+                    } label: {
+                        Label(model.usesVietnamese ? "Kiểm tra & Cấu hình ban đầu" : "Pre-Drive System Check", systemImage: "checklist")
+                    }
+                }
+
                 Section(model.usesVietnamese ? "Hiệu chỉnh" : "Calibration") {
                     Picker(model.usesVietnamese ? "Quy tắc khoảng cách" : "Distance rule", selection: $model.distanceRuleMode) {
                         Text(model.usesVietnamese ? "Luật VN (TT38)" : "VN Law (TT38)").tag(DistanceRuleMode.vnLaw)
@@ -224,6 +233,9 @@ struct SettingsView: View {
             }
             .navigationTitle(model.usesVietnamese ? "Cài đặt nhanh" : "Quick Settings")
             .toolbar { ToolbarItem(placement: .navigationBarTrailing) { Button(model.usesVietnamese ? "Xong" : "Done") { model.isSettingsPresented = false } } }
+        }
+        .sheet(isPresented: $showPreDriveSetup) {
+            PreDriveSetupView(model: model)
         }
         .onChange(of: selectedVideoItem) { newItem in
             guard let newItem else { return }

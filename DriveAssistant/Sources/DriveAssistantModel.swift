@@ -74,7 +74,7 @@ final class DriveAssistantModel: ObservableObject {
             laneDetector.setROIOffset(laneCenterOffsetX)
         }
     }
-    @Published var showHorizonGuide: Bool = true {
+    @Published var showHorizonGuide: Bool = false {
         didSet { UserDefaults.standard.set(showHorizonGuide, forKey: "showHorizonGuide") }
     }
     @Published var enableLaneDetection: Bool = true {
@@ -305,7 +305,7 @@ final class DriveAssistantModel: ObservableObject {
         showOutOfROIVehicles = defaults.object(forKey: "showOutOfROIVehicles") as? Bool ?? true
         hoodOffsetMeters = defaults.object(forKey: "hoodOffsetMeters") as? Double ?? 1.8
         laneCenterOffsetX = defaults.object(forKey: "laneCenterOffsetX") as? Double ?? 0.02
-        showHorizonGuide = defaults.object(forKey: "showHorizonGuide") as? Bool ?? true
+        showHorizonGuide = defaults.object(forKey: "showHorizonGuide") as? Bool ?? false
         enableLaneDetection = defaults.object(forKey: "enableLaneDetection") as? Bool ?? true
         ldwsMinSpeedKmh = defaults.object(forKey: "ldwsMinSpeedKmh") as? Double ?? 50.0
         stopAndGoAlertEnabled = defaults.object(forKey: "stopAndGoAlertEnabled") as? Bool ?? true
@@ -456,11 +456,8 @@ final class DriveAssistantModel: ObservableObject {
             self?.laneDetector.setROIOffset(offset)
             self?.updateAlertState()
         }.store(in: &cancellables)
-        $showHorizonGuide.dropFirst().sink { [weak self] enabled in
-            self?.camera.setHorizonFilterEnabled(enabled)
-            // Background auto-calibration runs continuously when model is started;
-            // showHorizonGuide only controls UI visibility of horizon line.
-        }.store(in: &cancellables)
+        // showHorizonGuide controls only UI visibility of HorizonOverlay on HUD.
+        // Horizon filter and motion stay active for background auto-calibration.
         $timeHeadway.dropFirst().sink { [weak self] _ in self?.updateAlertState() }.store(in: &cancellables)
         $distanceRuleMode.dropFirst().sink { [weak self] _ in self?.updateAlertState() }.store(in: &cancellables)
         $roadCondition.dropFirst().sink { [weak self] _ in self?.updateAlertState() }.store(in: &cancellables)
@@ -704,6 +701,7 @@ final class DriveAssistantModel: ObservableObject {
     func start() {
         Task { await diagnostics.record(type: "session_started", orientation: String(describing: UIDevice.current.orientation)) }
         camera.start()
+        camera.setHorizonFilterEnabled(true)  // Always enable horizon filter for background auto-calibration
         location.start()
         motion.start()  // Always run for background auto-calibration
         if enableLaneDetection {
