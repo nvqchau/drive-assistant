@@ -410,184 +410,202 @@ private struct CompactCheckRow: View {
     }
 }
 
-/// Side-view sedan/SUV silhouette showing camera-to-hood offset with dynamic dimension arrow
+/// Layout metrics for the hood offset diagram
+private struct HoodOffsetLayout {
+    let w: CGFloat
+    let h: CGFloat
+    let groundY: CGFloat
+    let carLength: CGFloat
+    let carHeight: CGFloat
+    let rearX: CGFloat
+    let frontX: CGFloat
+    let roofY: CGFloat
+    let beltY: CGFloat
+    let rearRoofX: CGFloat
+    let frontRoofX: CGFloat
+    let hoodStartX: CGFloat
+    let bumperTipX: CGFloat
+    let camX: CGFloat
+    let camY: CGFloat
+    let measureY: CGFloat
+    let wheelRadius: CGFloat
+
+    init(width: CGFloat, height: CGFloat, hoodOffsetMeters: Double) {
+        self.w = width
+        self.h = height
+        self.groundY = height * 0.80
+        self.carLength = min(width * 0.62, 340.0)
+        self.carHeight = min(height * 0.56, 98.0)
+        self.rearX = (width - carLength) / 2.0
+        self.frontX = rearX + carLength
+        self.roofY = groundY - carHeight
+        self.beltY = groundY - carHeight * 0.52
+        self.rearRoofX = rearX + carLength * 0.16
+        self.frontRoofX = rearX + carLength * 0.54
+        self.hoodStartX = rearX + carLength * 0.72
+        self.bumperTipX = frontX
+
+        let ratio = CGFloat(min(max(hoodOffsetMeters / 3.0, 0.0), 1.0))
+        self.camX = frontRoofX + (hoodStartX - frontRoofX) * (0.28 + 0.25 * (1.0 - ratio))
+        self.camY = roofY + (beltY - roofY) * 0.34
+        self.measureY = roofY - 14.0
+        self.wheelRadius = min(carHeight * 0.24, 21.0)
+    }
+}
+
+/// Side-view SUV/sedan silhouette showing camera-to-hood offset with dynamic dimension arrow
 private struct HoodOffsetDiagramView: View {
     @Binding var hoodOffsetMeters: Double
     let usesVietnamese: Bool
 
     var body: some View {
         GeometryReader { geo in
-            HoodOffsetDiagramContent(
-                width: geo.size.width,
-                height: geo.size.height,
-                hoodOffsetMeters: hoodOffsetMeters,
-                usesVietnamese: usesVietnamese
-            )
+            let layout = HoodOffsetLayout(width: geo.size.width, height: geo.size.height, hoodOffsetMeters: hoodOffsetMeters)
+            HoodOffsetDiagramContent(layout: layout, hoodOffsetMeters: hoodOffsetMeters)
         }
-        .background(Color(.systemGroupedBackground))
+        .background(Color(.secondarySystemGroupedBackground))
         .clipShape(RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color(.systemGray4), lineWidth: 1))
     }
 }
 
 private struct HoodOffsetDiagramContent: View {
-    let width: CGFloat
-    let height: CGFloat
+    let layout: HoodOffsetLayout
     let hoodOffsetMeters: Double
-    let usesVietnamese: Bool
-
-    private var layout: HoodOffsetLayout {
-        HoodOffsetLayout(width: width, height: height, hoodOffsetMeters: hoodOffsetMeters)
-    }
 
     var body: some View {
         ZStack {
-            // Ground line
-            Path { p in
-                p.move(to: CGPoint(x: layout.carLeft - 20, y: layout.groundY))
-                p.addLine(to: CGPoint(x: layout.carRight + 20, y: layout.groundY))
-            }
-            .stroke(Color(.label).opacity(0.6), lineWidth: 2)
-
-            // Car body fill
-            Group {
-                Path { p in
-                    p.move(to: CGPoint(x: layout.carLeft, y: layout.groundY))
-                    p.addLine(to: CGPoint(x: layout.carLeft + 20, y: layout.groundY - 24))
-                    p.addLine(to: CGPoint(x: layout.carLeft + 30, y: layout.groundY - 80))
-                    p.addLine(to: CGPoint(x: layout.carLeft + 80, y: layout.groundY - 100))
-                    p.addLine(to: CGPoint(x: layout.carLeft + 100, y: layout.groundY - 50))
-                }
-                .fill(Color(.systemBackground).opacity(0.85))
-                Path { p in
-                    p.move(to: CGPoint(x: layout.carLeft + 100, y: layout.groundY - 50))
-                    p.addLine(to: CGPoint(x: layout.carRight - 20, y: layout.groundY - 4))
-                    p.addLine(to: CGPoint(x: layout.carRight, y: layout.groundY))
-                    p.addLine(to: CGPoint(x: layout.carLeft, y: layout.groundY))
-                }
-                .fill(Color(.systemBackground).opacity(0.85))
-            }
-
-            // Car body outline
-            Group {
-                Path { p in
-                    p.move(to: CGPoint(x: layout.carLeft, y: layout.groundY))
-                    p.addLine(to: CGPoint(x: layout.carLeft + 20, y: layout.groundY - 24))
-                    p.addLine(to: CGPoint(x: layout.carLeft + 30, y: layout.groundY - 80))
-                    p.addLine(to: CGPoint(x: layout.carLeft + 80, y: layout.groundY - 100))
-                    p.addLine(to: CGPoint(x: layout.carLeft + 100, y: layout.groundY - 50))
-                }
-                .stroke(Color(.label).opacity(0.5), lineWidth: 1.5)
-                Path { p in
-                    p.move(to: CGPoint(x: layout.carLeft + 100, y: layout.groundY - 50))
-                    p.addLine(to: CGPoint(x: layout.carRight - 20, y: layout.groundY - 4))
-                    p.addLine(to: CGPoint(x: layout.carRight, y: layout.groundY))
-                }
-                .stroke(Color(.label).opacity(0.5), lineWidth: 1.5)
-            }
-
-            // Wheels
-            Group {
-                Circle().fill(Color(.label)).frame(width: 24, height: 24)
-                    .position(x: layout.carLeft + 35, y: layout.groundY)
-                Circle().fill(Color(.label)).frame(width: 24, height: 24)
-                    .position(x: layout.carRight - 35, y: layout.groundY)
-                Circle().fill(Color(.systemBackground)).frame(width: 10, height: 10)
-                    .position(x: layout.carLeft + 35, y: layout.groundY)
-                Circle().fill(Color(.systemBackground)).frame(width: 10, height: 10)
-                    .position(x: layout.carRight - 35, y: layout.groundY)
-            }
-
-            // Windshield area
-            Path { p in
-                p.move(to: CGPoint(x: layout.carLeft + 70, y: layout.groundY - 92))
-                p.addLine(to: CGPoint(x: layout.carLeft + 95, y: layout.groundY - 58))
-                p.addLine(to: CGPoint(x: layout.carLeft + 95, y: layout.groundY - 50))
-                p.addLine(to: CGPoint(x: layout.carLeft + 70, y: layout.groundY - 92))
-            }
-            .fill(Color.cyan.opacity(0.25))
-
-            // Camera
-            Group {
-                Circle().fill(Color.cyan).frame(width: 12, height: 12)
-                    .position(x: layout.cameraX, y: layout.cameraY)
-                Image(systemName: "camera.fill")
-                    .font(.system(size: 8, weight: .bold))
-                    .foregroundStyle(.white)
-                    .position(x: layout.cameraX, y: layout.cameraY)
-                Text(usesVietnamese ? "Camera" : "Camera")
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .position(x: layout.cameraX, y: layout.cameraY - 18)
-            }
-
-            // Hood reference line
-            Group {
-                Path { p in
-                    p.move(to: CGPoint(x: layout.carLeft + 15, y: layout.hoodY))
-                    p.addLine(to: CGPoint(x: layout.carRight - 15, y: layout.hoodY))
-                }
-                .stroke(style: StrokeStyle(lineWidth: 2, dash: [6, 4])).foregroundStyle(.orange)
-                Text(usesVietnamese ? "Nắp capo / Bumper" : "Hood / Bumper")
-                    .font(.caption2).foregroundStyle(.orange)
-                    .position(x: layout.cameraX, y: layout.hoodY + 16)
-            }
-
-            // Dynamic dimension arrow
-            Group {
-                Path { p in
-                    p.move(to: CGPoint(x: layout.cameraX, y: layout.cameraY))
-                    p.addLine(to: CGPoint(x: layout.cameraX + 22, y: layout.hoodY))
-                }
-                .stroke(Color.accentColor, lineWidth: 2)
-
-                // Arrowheads at both ends
-                Path { p in
-                    p.move(to: CGPoint(x: layout.cameraX + 2, y: layout.cameraY + 4))
-                    p.addLine(to: CGPoint(x: layout.cameraX + 6, y: layout.cameraY))
-                    p.addLine(to: CGPoint(x: layout.cameraX + 2, y: layout.cameraY - 4))
-                }
-                .fill(Color.accentColor)
-                Path { p in
-                    p.move(to: CGPoint(x: layout.cameraX + 20, y: layout.hoodY + 4))
-                    p.addLine(to: CGPoint(x: layout.cameraX + 24, y: layout.hoodY))
-                    p.addLine(to: CGPoint(x: layout.cameraX + 20, y: layout.hoodY - 4))
-                }
-                .fill(Color.accentColor)
-
-                Text(String(format: "%.1f m", hoodOffsetMeters))
-                    .font(.caption.monospacedDigit().weight(.semibold))
-                    .foregroundStyle(Color.accentColor)
-                    .position(x: layout.cameraX + 14, y: layout.cameraY - 22)
-            }
+            roadBaseline(layout: layout)
+            fovCone(layout: layout)
+            carBody(layout: layout)
+            cabinWindows(layout: layout)
+            wheels(layout: layout)
+            cameraDot(layout: layout)
+            verticalExtensions(layout: layout)
+            dimensionArrow(layout: layout, hoodOffsetMeters: hoodOffsetMeters)
         }
     }
-}
 
-private struct HoodOffsetLayout {
-    let width: CGFloat
-    let height: CGFloat
-    let hoodOffsetMeters: Double
+    @ViewBuilder
+    private func roadBaseline(layout: HoodOffsetLayout) -> some View {
+        Path { p in
+            p.move(to: CGPoint(x: layout.rearX - 24, y: layout.groundY))
+            p.addLine(to: CGPoint(x: layout.frontX + 36, y: layout.groundY))
+        }
+        .stroke(Color.secondary.opacity(0.35), lineWidth: 2)
+    }
 
-    let carWidth: CGFloat
-    let carLeft: CGFloat
-    let carRight: CGFloat
-    let groundY: CGFloat
-    let hoodY: CGFloat
-    let cameraY: CGFloat
-    let cameraX: CGFloat
+    @ViewBuilder
+    private func fovCone(layout: HoodOffsetLayout) -> some View {
+        Path { p in
+            p.move(to: CGPoint(x: layout.camX, y: layout.camY))
+            p.addLine(to: CGPoint(x: layout.frontX + 32, y: layout.camY - 16))
+            p.addLine(to: CGPoint(x: layout.frontX + 32, y: layout.groundY - 2))
+            p.closeSubpath()
+        }
+        .fill(
+            LinearGradient(
+                colors: [Color.cyan.opacity(0.28), Color.cyan.opacity(0.03)],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+        )
+    }
 
-    init(width: CGFloat, height: CGFloat, hoodOffsetMeters: Double) {
-        self.width = width
-        self.height = height
-        self.hoodOffsetMeters = hoodOffsetMeters
+    @ViewBuilder
+    private func carBody(layout: HoodOffsetLayout) -> some View {
+        let bodyPath = Path { p in
+            p.move(to: CGPoint(x: layout.rearX + 8, y: layout.groundY - 12))
+            p.addLine(to: CGPoint(x: layout.rearX + 4, y: layout.beltY + 4))
+            p.addQuadCurve(
+                to: CGPoint(x: layout.rearRoofX, y: layout.roofY),
+                control: CGPoint(x: layout.rearX + 6, y: layout.roofY + 4)
+            )
+            p.addLine(to: CGPoint(x: layout.frontRoofX, y: layout.roofY))
+            p.addLine(to: CGPoint(x: layout.hoodStartX, y: layout.beltY))
+            p.addLine(to: CGPoint(x: layout.bumperTipX - 6, y: layout.beltY + 4))
+            p.addQuadCurve(
+                to: CGPoint(x: layout.bumperTipX, y: layout.groundY - 12),
+                control: CGPoint(x: layout.bumperTipX + 2, y: layout.beltY + 14)
+            )
+            p.addLine(to: CGPoint(x: layout.rearX + 8, y: layout.groundY - 12))
+            p.closeSubpath()
+        }
 
-        self.carWidth = width * 0.62
-        self.carLeft = (width - carWidth) / 2
-        self.carRight = carLeft + carWidth
-        self.groundY = height * 0.82
-        self.hoodY = groundY - 24
-        self.cameraY = hoodY - 52
-        self.cameraX = carLeft + carWidth * 0.55
+        bodyPath.fill(Color(.secondarySystemBackground))
+        bodyPath.stroke(Color.primary.opacity(0.75), lineWidth: 2)
+    }
+
+    @ViewBuilder
+    private func cabinWindows(layout: HoodOffsetLayout) -> some View {
+        Path { p in
+            p.move(to: CGPoint(x: layout.rearRoofX + 6, y: layout.roofY + 6))
+            p.addLine(to: CGPoint(x: layout.frontRoofX - 4, y: layout.roofY + 6))
+            p.addLine(to: CGPoint(x: layout.hoodStartX - 10, y: layout.beltY - 3))
+            p.addLine(to: CGPoint(x: layout.rearRoofX - 2, y: layout.beltY - 3))
+            p.closeSubpath()
+        }
+        .fill(Color.cyan.opacity(0.18))
+    }
+
+    @ViewBuilder
+    private func wheels(layout: HoodOffsetLayout) -> some View {
+        ForEach([layout.rearX + layout.carLength * 0.23, layout.rearX + layout.carLength * 0.79], id: \.self) { wx in
+            ZStack {
+                Circle()
+                    .fill(Color(.systemBackground))
+                    .frame(width: layout.wheelRadius * 2 + 4, height: layout.wheelRadius * 2 + 4)
+                Circle()
+                    .fill(Color.primary.opacity(0.85))
+                    .frame(width: layout.wheelRadius * 2, height: layout.wheelRadius * 2)
+                Circle()
+                    .fill(Color(.systemGray4))
+                    .frame(width: layout.wheelRadius * 0.9, height: layout.wheelRadius * 0.9)
+            }
+            .position(x: wx, y: layout.groundY - layout.wheelRadius + 1)
+        }
+    }
+
+    @ViewBuilder
+    private func cameraDot(layout: HoodOffsetLayout) -> some View {
+        Circle()
+            .fill(Color.cyan)
+            .frame(width: 11, height: 11)
+            .overlay(Circle().stroke(Color.white, lineWidth: 1.5))
+            .position(x: layout.camX, y: layout.camY)
+    }
+
+    @ViewBuilder
+    private func verticalExtensions(layout: HoodOffsetLayout) -> some View {
+        Path { p in
+            p.move(to: CGPoint(x: layout.camX, y: layout.camY - 6))
+            p.addLine(to: CGPoint(x: layout.camX, y: layout.measureY - 4))
+            p.move(to: CGPoint(x: layout.bumperTipX, y: layout.groundY - 12))
+            p.addLine(to: CGPoint(x: layout.bumperTipX, y: layout.measureY - 4))
+        }
+        .stroke(Color.cyan, style: StrokeStyle(lineWidth: 1.2, dash: [4, 3]))
+    }
+
+    @ViewBuilder
+    private func dimensionArrow(layout: HoodOffsetLayout, hoodOffsetMeters: Double) -> some View {
+        Path { p in
+            p.move(to: CGPoint(x: layout.camX, y: layout.measureY))
+            p.addLine(to: CGPoint(x: layout.bumperTipX, y: layout.measureY))
+            p.move(to: CGPoint(x: layout.camX + 6, y: layout.measureY - 4))
+            p.addLine(to: CGPoint(x: layout.camX, y: layout.measureY))
+            p.addLine(to: CGPoint(x: layout.camX + 6, y: layout.measureY + 4))
+            p.move(to: CGPoint(x: layout.bumperTipX - 6, y: layout.measureY - 4))
+            p.addLine(to: CGPoint(x: layout.bumperTipX, y: layout.measureY))
+            p.addLine(to: CGPoint(x: layout.bumperTipX - 6, y: layout.measureY + 4))
+        }
+        .stroke(Color.cyan, lineWidth: 1.8)
+
+        Text(String(format: "%.1f m", hoodOffsetMeters))
+            .font(.system(size: 12, weight: .bold, design: .rounded))
+            .monospacedDigit()
+            .foregroundColor(.white)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 2)
+            .background(Color.cyan.opacity(0.9), in: Capsule())
+            .position(x: (layout.camX + layout.bumperTipX) / 2.0, y: layout.measureY)
     }
 }
