@@ -301,12 +301,15 @@ final class LaneAndMotionTests: XCTestCase {
     func testAutoLateralOffsetCalibration_ConvergesAndClamps() async throws {
         let model = DriveAssistantModel()
 
+        // Enable test mode to disable location speed subscription
+        model.setTestMode(true)
+
         // Set up test conditions for auto lateral calibration:
         // - speed > 30 km/h
         // - |deltaRoll| < 1.5°
         // - !isMountShifted
         // - dual lane confidence > 0.7
-        model.speedKMPH = 40.0
+        model.setTestSpeedKMPH(40.0)
         model.motion.setDeltaRollForTest(0.5)  // well within 1.5°
         model.motion.setIsMountShiftedForTest(false)
         model.motion.setHasSavedMountProfileForTest(true)
@@ -317,13 +320,11 @@ final class LaneAndMotionTests: XCTestCase {
         // This should produce near-zero offset
         let leftPoints = (0..<20).map { i in
             let y = 0.4 + 0.55 * Double(i) / 19.0
-            // Quadratic: a=0, b=-0.15, c=0.5 -> at y=0.95: x = -0.15*0.95 + 0.5 = 0.3575
             let x = 0.5 - 0.15 * y
             return CGPoint(x: x, y: y)
         }
         let rightPoints = (0..<20).map { i in
             let y = 0.4 + 0.55 * Double(i) / 19.0
-            // Quadratic: a=0, b=0.15, c=0.5 -> at y=0.95: x = 0.15*0.95 + 0.5 = 0.6425
             let x = 0.5 + 0.15 * y
             return CGPoint(x: x, y: y)
         }
@@ -337,33 +338,28 @@ final class LaneAndMotionTests: XCTestCase {
         // Wait for Combine propagation
         try await Task.sleep(nanoseconds: 200_000_000)
 
-        // Verify initial lane center offset is near 0 (ego-centered)
+        // Reset offset (background calibration during init may have modified it)
+        model.laneCenterOffsetX = 0.02
+
+        // Verify initial lane center offset is near 0 (ego-centered default 0.02)
         let initialOffset = model.laneCenterOffsetX
         XCTAssertEqual(initialOffset, 0.02, accuracy: 0.02, "Default laneCenterOffsetX should be ~0.02")
 
-        // Simulate calibration running by calling the internal method multiple times
-        // (We can't easily call private method, so test the logic via model state)
-        // The test validates that getLeftLaneBottomX/getRightLaneBottomX work correctly
-        let leftBottomX = model.laneDetector.getLeftLaneBottomX()
-        let rightBottomX = model.laneDetector.getRightLaneBottomX()
+        // Verify lane center is near 0.5 (ego-centered)
+        let leftBottomX = try XCTUnwrap(model.laneDetector.getLeftLaneBottomX())
+        let rightBottomX = try XCTUnwrap(model.laneDetector.getRightLaneBottomX())
+        let laneCenterX = (leftBottomX + rightBottomX) / 2.0
+        XCTAssertEqual(laneCenterX, 0.5, accuracy: 0.02, "Lane center should be near 0.5 (ego-centered)")
 
-        XCTAssertNotNil(leftBottomX, "Left lane bottom X should be available")
-        XCTAssertNotNil(rightBottomX, "Right lane bottom X should be available")
-
-        if let leftX = leftBottomX, let rightX = rightBottomX {
-            let laneCenterX = (leftX + rightX) / 2.0
-            XCTAssertEqual(laneCenterX, 0.5, accuracy: 0.02, "Lane center should be near 0.5 (ego-centered)")
-        }
-
-        // Test with OFFSET lane (left=0.30, right=0.55 -> center=0.425 -> offset left)
+        // Test convergence: inject OFFSET lane (center = 0.425, target offset = -0.075)
         let offsetLeftPoints = (0..<20).map { i in
             let y = 0.4 + 0.55 * Double(i) / 19.0
-            let x = 0.425 - 0.15 * y  // center at 0.425
+            let x = 0.425 - 0.15 * y
             return CGPoint(x: x, y: y)
         }
         let offsetRightPoints = (0..<20).map { i in
             let y = 0.4 + 0.55 * Double(i) / 19.0
-            let x = 0.425 + 0.15 * y  // center at 0.425
+            let x = 0.425 + 0.15 * y
             return CGPoint(x: x, y: y)
         }
         model.laneDetector.setTestLaneState(
@@ -374,37 +370,131 @@ final class LaneAndMotionTests: XCTestCase {
         )
 
         try await Task.sleep(nanoseconds: 200_000_000)
-
-        let offsetLeftBottomX = model.laneDetector.getLeftLaneBottomX()
-        let offsetRightBottomX = model.laneDetector.getRightLaneBottomX()
-
-        if let leftX = offsetLeftBottomX, let rightX = offsetRightBottomX {
-            let laneCenterX = (leftX + rightX) / 2.0
-            // Expected: 0.425 - 0.02 (current laneCenterOffsetX) = 0.405
-            XCTAssertEqual(laneCenterX, 0.425, accuracy: 0.02, "Offset lane center should be near 0.425")
+        // Wait for published properties to update on main thread
+        for _ in 0..<50 {
+            if model.laneDetector.isLaneDetectionActive &&
+               model.laneDetector.leftLaneConfidence > 0.7 &&
+               model.laneDetector.rightLaneConfidence > 0.7 {
+                break
+            }
+            try await Task.sleep(nanoseconds: 10_000_000)
         }
 
+        // Verify offset lane center is correct before calibration
+        let offsetLeftBottomX = try XCTUnwrap(model.laneDetector.getLeftLaneBottomX())
+        let offsetRightBottomX = try XCTUnwrap(model.laneDetector.getRightLaneBottomX())
+        let offsetLaneCenterX = (offsetLeftBottomX + offsetRightBottomX) / 2.0
+        XCTAssertEqual(offsetLaneCenterX, 0.425, accuracy: 0.02, "Offset lane center should be near 0.425")
+
+        // Reset offset to default (background calibration during setup may have decayed it)
+        model.laneCenterOffsetX = 0.02
+        // Override speed for test (bypasses location manager which publishes 0 in simulator)
+        model.setTestSpeedKMPH(40.0)
+
+        // Run auto-calibration multiple times and verify smooth convergence toward -0.075
+        // Need ~156 iterations for alpha=0.01 to converge within 0.02; use 200 for margin
+        var previousOffset = model.laneCenterOffsetX
+        let targetOffset = -0.075  // 0.425 - 0.5
+        var offsets: [Double] = [previousOffset]
+
+        for _ in 0..<200 {
+            model.setTestSpeedKMPH(40.0)  // Keep speed overridden during calibration
+            model.runLateralOffsetAutoCalibrationForTest()
+            offsets.append(model.laneCenterOffsetX)
+        }
+
+        // Verify convergence: final offset should be close to target (-0.075), clamped within [-0.15, 0.15]
+        let finalOffset = offsets.last!
+        XCTAssertGreaterThanOrEqual(finalOffset, -0.15, "Offset should not exceed lower clamp")
+        XCTAssertLessThanOrEqual(finalOffset, 0.15, "Offset should not exceed upper clamp")
+        XCTAssertEqual(finalOffset, targetOffset, accuracy: 0.02, "Offset should converge to target -0.075")
+
+        // Verify monotonic convergence (each step moves toward target, no oscillation)
+        for i in 1..<offsets.count {
+            let step = offsets[i] - offsets[i-1]
+            // Step should be negative (moving from 0.02 toward -0.075) or zero
+            XCTAssertLessThanOrEqual(step, 0.001, "Step \(i): offset should move toward target, not away")
+        }
+
+        // Verify smooth EMA steps (no large jumps)
+        for i in 1..<offsets.count {
+            let step = abs(offsets[i] - offsets[i-1])
+            XCTAssertLessThan(step, 0.01, "EMA step \(i) should be small (< 0.01)")
+        }
+
+        // Test clamp at extremes: inject extreme offset lane (center = 0.2, target = -0.3 -> clamped to -0.15)
+        let extremeLeftPoints = (0..<20).map { i in
+            let y = 0.4 + 0.55 * Double(i) / 19.0
+            let x = 0.2 - 0.15 * y
+            return CGPoint(x: x, y: y)
+        }
+        let extremeRightPoints = (0..<20).map { i in
+            let y = 0.4 + 0.55 * Double(i) / 19.0
+            let x = 0.2 + 0.15 * y
+            return CGPoint(x: x, y: y)
+        }
+        model.laneDetector.setTestLaneState(
+            leftPoints: extremeLeftPoints,
+            rightPoints: extremeRightPoints,
+            leftConfidence: 0.8,
+            rightConfidence: 0.8
+        )
+
+        try await Task.sleep(nanoseconds: 200_000_000)
+        // Wait for published properties to update on main thread
+        for _ in 0..<50 {
+            if model.laneDetector.isLaneDetectionActive &&
+               model.laneDetector.leftLaneConfidence > 0.7 &&
+               model.laneDetector.rightLaneConfidence > 0.7 {
+                break
+            }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+
+        // Reset offset for clean extreme test
+        model.laneCenterOffsetX = 0.02
+        model.setTestSpeedKMPH(40.0)
+
+        // Need ~283 iterations for α=0.01 to reach clamp within 0.01; use 500 for margin
+        for _ in 0..<500 {
+            model.setTestSpeedKMPH(40.0)
+            model.runLateralOffsetAutoCalibrationForTest()
+        }
+
+        let extremeOffset = model.laneCenterOffsetX
+        XCTAssertEqual(extremeOffset, -0.15, accuracy: 0.01, "Extreme offset should clamp to -0.15")
+
         // Test guard: speed <= 30 km/h should NOT calibrate
-        model.speedKMPH = 25.0
-        // (We can't directly test the private method, but we verify the guard logic is sound)
+        model.setTestSpeedKMPH(25.0)
+        let offsetBeforeSpeedGuard = model.laneCenterOffsetX
+        model.runLateralOffsetAutoCalibrationForTest()
+        XCTAssertEqual(model.laneCenterOffsetX, offsetBeforeSpeedGuard, "Offset unchanged when speed <= 30")
 
         // Test guard: |deltaRoll| >= 1.5° should NOT calibrate
-        model.speedKMPH = 40.0
-        model.motion.setDeltaRollForTest(2.0)  // exceeds 1.5°
-        // Guard would reject
+        model.setTestSpeedKMPH(40.0)
+        model.motion.setDeltaRollForTest(2.0)
+        await Task { @MainActor in }.value
+        let offsetBeforeRollGuard = model.laneCenterOffsetX
+        model.runLateralOffsetAutoCalibrationForTest()
+        XCTAssertEqual(model.laneCenterOffsetX, offsetBeforeRollGuard, "Offset unchanged when |deltaRoll| >= 1.5")
 
         // Test guard: isMountShifted = true should NOT calibrate
+        model.setTestSpeedKMPH(40.0)
         model.motion.setDeltaRollForTest(0.5)
         model.motion.setIsMountShiftedForTest(true)
-        // Guard would reject
+        await Task { @MainActor in }.value
+        let offsetBeforeMountGuard = model.laneCenterOffsetX
+        model.runLateralOffsetAutoCalibrationForTest()
+        XCTAssertEqual(model.laneCenterOffsetX, offsetBeforeMountGuard, "Offset unchanged when mount shifted")
 
         // Test guard: dual confidence <= 0.7 should NOT calibrate
+        model.setTestSpeedKMPH(40.0)
         model.motion.setIsMountShiftedForTest(false)
         model.laneDetector.setTestLaneConfidences(left: 0.6, right: 0.8)
-        // Guard would reject
-
-        // Test clamp: offset should be clamped to [-0.15, 0.15] meters
-        // This is tested implicitly by the logic in attemptLateralOffsetAutoCalibration
+        await Task { @MainActor in }.value
+        let offsetBeforeConfGuard = model.laneCenterOffsetX
+        model.runLateralOffsetAutoCalibrationForTest()
+        XCTAssertEqual(model.laneCenterOffsetX, offsetBeforeConfGuard, "Offset unchanged when confidence <= 0.7")
 
         print("✅ testAutoLateralOffsetCalibration_ConvergesAndClamps passed")
     }

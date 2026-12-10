@@ -34,6 +34,8 @@ final class DriveAssistantModel: ObservableObject {
     @Published var distance: Double?
     @Published var speedKMPH: Double = 0
     @Published var replaySimulatedSpeedKMPH: Double = 60.0
+    /// Test mode flag to disable location speed subscription
+    var isTestMode: Bool = false
     @Published private(set) var gpsAccuracy: CLLocationAccuracy = .infinity
     @Published var isDangerous = false
     @Published var alertState: ADASAlertState = .normal
@@ -357,6 +359,7 @@ final class DriveAssistantModel: ObservableObject {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] newSpeed in
                 guard let self else { return }
+                if self.isTestMode { return }
                 if self.camera.isReplayingVideo {
                     let simulatedSpeed = self.replaySimulatedSpeedKMPH
                     self.speedKMPH = simulatedSpeed
@@ -1191,7 +1194,7 @@ final class DriveAssistantModel: ObservableObject {
 
     /// Automatic lateral lane-center offset calibration during driving
     /// Runs when: speed > 30 km/h, |deltaRoll| < 1.5°, !isMountShifted, dual lane confidence > 0.7
-    /// Computes offset from lane geometry, applies EMA (α=0.01), clamps to [-0.15, 0.15] meters
+    /// Computes offset in normalized screen space, applies EMA (α=0.01), clamps to [-0.15, 0.15] normalized
     private func attemptLateralOffsetAutoCalibration() {
         // Guard conditions
         guard speedKMPH > lateralCalibrationMinSpeed,
@@ -1208,31 +1211,35 @@ final class DriveAssistantModel: ObservableObject {
         // Compute lane center at bottom of ROI (y ≈ 0.95)
         // Normalized screen coordinates: 0.0 = left edge, 1.0 = right edge
         let laneCenterX = (leftBottomX + rightBottomX) / 2.0
-        let egoCenterX = 0.5 + laneCenterOffsetX  // current calibrated center
 
-        // Offset in normalized screen space
-        let offsetNormalized = laneCenterX - egoCenterX
+        // Observed offset from ego center (0.5) in normalized space
+        let observedOffset = max(-0.15, min(0.15, laneCenterX - 0.50))
 
-        // Convert to meters assuming standard lane width ~3.5m at bottom of ROI
-        // The bottom ROI spans ~0.44 in normalized coords (0.30 to 0.74)
-        // So 1.0 normalized ≈ 3.5 / 0.44 ≈ 7.95m
-        let normalizedToMeters: Double = 7.95
-        let offsetMeters = offsetNormalized * normalizedToMeters
+        // EMA smoothing directly in normalized space (α = 0.01)
+        let updatedOffset = laneCenterOffsetX * (1.0 - lateralCalibrationAlpha) + observedOffset * lateralCalibrationAlpha
 
-        // EMA smoothing (α = 0.01)
-        lateralOffsetEMA = lateralOffsetEMA * (1.0 - lateralCalibrationAlpha) + offsetMeters * lateralCalibrationAlpha
-
-        // Clamp to ±0.15m
-        let clampedEMA = max(-lateralCalibrationClamp, min(lateralCalibrationClamp, lateralOffsetEMA))
-
-        // Apply to laneCenterOffsetX (propagates to camera + laneDetector via didSet)
-        let newOffset = laneCenterOffsetX + clampedEMA
-        let finalOffset = max(-0.2, min(0.2, newOffset))  // hard safety clamp
-
-        if abs(finalOffset - laneCenterOffsetX) > 0.001 {
-            laneCenterOffsetX = finalOffset
+        // Clamp and apply (threshold reduced to allow full convergence with α=0.01)
+        let clampedOffset = max(-0.15, min(0.15, updatedOffset))
+        if abs(clampedOffset - laneCenterOffsetX) > 0.0001 {
+            laneCenterOffsetX = clampedOffset
             lastLateralCalibrationTime = CACurrentMediaTime()
         }
+    }
+
+    /// Test entry point: invokes the production auto-calibration logic directly
+    internal func runLateralOffsetAutoCalibrationForTest() {
+        attemptLateralOffsetAutoCalibration()
+    }
+
+    /// Test helper: override speedKMPH for testing (bypasses location manager)
+    internal func setTestSpeedKMPH(_ speed: Double) {
+        speedKMPH = speed
+        camera.currentSpeedKMPH = speed
+    }
+
+    /// Test helper: enable test mode to disable location speed subscription
+    internal func setTestMode(_ enabled: Bool) {
+        isTestMode = enabled
     }
 
     // MARK: - Pre-Drive Setup
