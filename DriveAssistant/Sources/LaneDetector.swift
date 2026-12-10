@@ -1996,6 +1996,7 @@ extension LaneDetector {
 
     /// Immediately clears dynamic lane state and EMA so LaneCarpet snaps back to static fallback trapezoid.
     /// Called when stopping video replay to prevent stale dynamic lanes from persisting on live HUD.
+    /// Preserves testInjectionTimestamp so test-injected lane state persists across replay sessions.
     internal func resetDynamicLanes() {
         leftKalmanFilter?.reset()
         rightKalmanFilter?.reset()
@@ -2010,8 +2011,7 @@ extension LaneDetector {
         internalCorridorRightPoints = []
         framesSinceConfidentLeft = 0
         framesSinceConfidentRight = 0
-        // Reset test injection timestamp so detectLanes doesn't skip inference on stale test state
-        testInjectionTimestamp = 0
+        // Do NOT reset testInjectionTimestamp — test-injected state must persist across replays
         stateLock.unlock()
 
         DispatchQueue.main.async { [weak self] in
