@@ -43,42 +43,38 @@ struct PreDriveSetupView: View {
                     }
                 }
 
-                ToolbarItem(placement: .primaryAction) {
-                    HStack(spacing: 16) {
-                        // Previous
-                        Button {
-                            withAnimation { step -= 1 }
-                        } label: {
-                            Image(systemName: "chevron.left")
-                        }
-                        .disabled(step == 0)
-                        .opacity(step == 0 ? 0 : 1)
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    // Previous
+                    Button {
+                        withAnimation { step -= 1 }
+                    } label: {
+                        Image(systemName: "chevron.left")
+                    }
+                    .disabled(step == 0)
+                    .opacity(step == 0 ? 0 : 1)
+                }
 
-                        // Next / Complete
-                        if step == totalSteps - 1 {
-                            // Step 3 -> complete directly (no extra completion screen)
-                            Button {
-                                savePreferences()
-                                model.start()
-                                dismiss()
-                            } label: {
-                                Image(systemName: "checkmark")
-                                    .foregroundStyle(.green)
-                                    .font(.title3.weight(.semibold))
-                            }
-                            .disabled(!(hardwareStatus?.isHardwareReady ?? false))
-                        } else {
-                            // Step 0 -> 1 or 1 -> 2
-                            Button {
-                                if step == 1 && !(hardwareStatus?.isHardwareReady ?? false) { return }
-                                withAnimation { step += 1 }
-                            } label: {
-                                Image(systemName: "chevron.right")
-                            }
-                            .disabled(
-                                step == 1 && !(hardwareStatus?.isHardwareReady ?? false)
-                            )
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    // Next / Complete
+                    if step == totalSteps - 1 {
+                        Button {
+                            savePreferences()
+                            model.start()
+                            dismiss()
+                        } label: {
+                            Image(systemName: "checkmark")
+                                .foregroundStyle(.green)
+                                .font(.title3.weight(.semibold))
                         }
+                        .disabled(!(hardwareStatus?.isHardwareReady ?? false))
+                    } else {
+                        Button {
+                            if step == 1 && !(hardwareStatus?.isHardwareReady ?? false) { return }
+                            withAnimation { step += 1 }
+                        } label: {
+                            Image(systemName: "chevron.right")
+                        }
+                        .disabled(step == 1 && !(hardwareStatus?.isHardwareReady ?? false))
                     }
                 }
             }
@@ -106,197 +102,240 @@ struct PreDriveSetupView: View {
     // MARK: - Step 1: Language & Units
 
     private var languageRegionStep: some View {
-        VStack(spacing: 20) {
-            // Compact subtitle
-            Text(model.usesVietnamese
-                 ? "Thiết lập cảnh báo giọng nói ADAS, hiển thị giới hạn tốc độ và đơn vị đo."
-                 : "Configure ADAS voice alerts, speed limit display, and units.")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 24)
+        ScrollView {
+            VStack(spacing: 20) {
+                // Compact subtitle
+                Text(model.usesVietnamese
+                     ? "Thiết lập cảnh báo giọng nói ADAS, hiển thị giới hạn tốc độ và đơn vị đo."
+                     : "Configure ADAS voice alerts, speed limit display, and units.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 24)
 
-            // Compact GroupBox with segmented pickers
-            GroupBox {
-                VStack(spacing: 14) {
-                    Picker(model.usesVietnamese ? "Ngôn ngữ" : "Language", selection: Binding(
-                        get: { model.usesVietnamese ? "vi-VN" : "en-US" },
-                        set: { newValue in
-                            model.usesVietnamese = (newValue == "vi-VN")
+                // Compact GroupBox with segmented pickers
+                GroupBox {
+                    VStack(spacing: 14) {
+                        Picker(model.usesVietnamese ? "Ngôn ngữ" : "Language", selection: Binding(
+                            get: { model.usesVietnamese ? "vi-VN" : "en-US" },
+                            set: { newValue in
+                                model.usesVietnamese = (newValue == "vi-VN")
+                            }
+                        )) {
+                            Text("Tiếng Việt").tag("vi-VN")
+                            Text("English").tag("en-US")
                         }
-                    )) {
-                        Text("Tiếng Việt").tag("vi-VN")
-                        Text("English").tag("en-US")
-                    }
-                    .pickerStyle(.segmented)
-                    .padding(.horizontal, 4)
+                        .pickerStyle(.segmented)
+                        .padding(.horizontal, 4)
 
-                    Picker(model.usesVietnamese ? "Đơn vị" : "Units", selection: $unitsPreference) {
-                        Text("km/h, m").tag("metric")
-                        Text("mph, ft").tag("imperial")
+                        Picker(model.usesVietnamese ? "Đơn vị" : "Units", selection: $unitsPreference) {
+                            Text("km/h, m").tag("metric")
+                            Text("mph, ft").tag("imperial")
+                        }
+                        .pickerStyle(.segmented)
+                        .padding(.horizontal, 4)
                     }
-                    .pickerStyle(.segmented)
-                    .padding(.horizontal, 4)
+                    .padding(.vertical, 12)
+                } label: {
+                    EmptyView()
                 }
-                .padding(.vertical, 12)
-            } label: {
-                EmptyView()
-            }
-            .padding(.horizontal, 24)
-
-            Spacer(minLength: 0)
-
-            Text(model.usesVietnamese
-                 ? "Bạn có thể thay đổi tùy chọn này trong Cài đặt bất cứ lúc nào."
-                 : "You can change these anytime in Settings.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
                 .padding(.horizontal, 24)
-                .padding(.bottom, 24)
+
+                Text(model.usesVietnamese
+                     ? "Bạn có thể thay đổi tùy chọn này trong Cài đặt bất cứ lúc nào."
+                     : "You can change these anytime in Settings.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, 24)
+            }
+            .padding(.top, 24)
         }
-        .padding(.top, 24)
     }
 
     // MARK: - Step 2: Hardware & AI Check
 
     private var hardwareAICheckStep: some View {
-        VStack(spacing: 0) {
-            LazyVGrid(columns: [
-                GridItem(.flexible(), spacing: 12),
-                GridItem(.flexible(), spacing: 12),
-            ], spacing: 12) {
-                // Camera
-                CompactCheckRow(
-                    icon: "camera.fill",
-                    title: model.usesVietnamese ? "Camera" : "Camera",
-                    status: checkStatus?.cameraReady ?? false,
-                    isChecking: checkStatus == nil
-                )
-
-                // AI Models
-                CompactCheckRow(
-                    icon: "brain.head.profile",
-                    title: model.usesVietnamese ? "AI Models" : "AI Models",
-                    status: checkStatus?.aiModelsReady ?? false,
-                    isChecking: checkStatus == nil
-                )
-
-                // GPS
-                CompactCheckRow(
-                    icon: "location.fill",
-                    title: model.usesVietnamese ? "GPS" : "GPS",
-                    status: checkStatus?.gpsReady ?? false,
-                    isChecking: checkStatus == nil
-                )
-
-                // Motion
-                CompactCheckRow(
-                    icon: "gyroscope",
-                    title: model.usesVietnamese ? "Motion" : "Motion",
-                    status: checkStatus?.motionReady ?? false,
-                    isChecking: checkStatus == nil
-                )
-
-                // AI Compute Engine
-                if let status = checkStatus {
+        ScrollView {
+            VStack(spacing: 0) {
+                LazyVGrid(columns: [
+                    GridItem(.flexible(), spacing: 10),
+                    GridItem(.flexible(), spacing: 10),
+                    GridItem(.flexible(), spacing: 10),
+                ], spacing: 10) {
+                    // Camera
                     CompactCheckRow(
-                        icon: "cpu",
-                        title: model.usesVietnamese ? "AI Engine" : "AI Engine",
-                        subtitle: status.computeAcceleratorLabel,
-                        status: status.metalGPUAvailable,
-                        isChecking: false
+                        icon: "camera.fill",
+                        title: model.usesVietnamese ? "Camera" : "Camera",
+                        subtitle: cameraSubtitle,
+                        status: checkStatus?.cameraReady ?? false,
+                        isChecking: checkStatus == nil
                     )
-                }
 
-                // Thermal Status
-                if let status = checkStatus {
+                    // AI Models
                     CompactCheckRow(
-                        icon: "thermometer",
-                        title: model.usesVietnamese ? "Thermal" : "Thermal",
-                        subtitle: status.isThermalHealthy ? (model.usesVietnamese ? "Mát" : "Nominal") : (model.usesVietnamese ? "Ấm" : "Warm"),
-                        status: status.isThermalHealthy,
-                        isChecking: false
+                        icon: "brain.head.profile",
+                        title: model.usesVietnamese ? "AI Models" : "AI Models",
+                        subtitle: aiModelsSubtitle,
+                        status: checkStatus?.aiModelsReady ?? false,
+                        isChecking: checkStatus == nil
                     )
-                }
 
-                // Mount Calibration
-                CompactCheckRow(
-                    icon: "iphone.gen3.radiowaves.left.and.right",
-                    title: model.usesVietnamese ? "Hiệu chuẩn" : "Mount",
-                    status: checkStatus?.mountCalibrated ?? false,
-                    isChecking: checkStatus == nil
-                )
-            }
-            .padding(.horizontal, 12)
-            .padding(.top, 16)
+                    // GPS
+                    CompactCheckRow(
+                        icon: "location.fill",
+                        title: model.usesVietnamese ? "GPS" : "GPS",
+                        subtitle: gpsSubtitle,
+                        status: checkStatus?.gpsReady ?? false,
+                        isChecking: checkStatus == nil
+                    )
 
-            Spacer(minLength: 0)
+                    // Motion
+                    CompactCheckRow(
+                        icon: "gyroscope",
+                        title: model.usesVietnamese ? "Motion" : "Motion",
+                        subtitle: motionSubtitle,
+                        status: checkStatus?.motionReady ?? false,
+                        isChecking: checkStatus == nil
+                    )
 
-            if let status = checkStatus, status.isFullyReady {
-                VStack(spacing: 8) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 32))
-                        .foregroundStyle(.green)
-                    Text(model.usesVietnamese ? "Tất cả hệ thống sẵn sàng" : "All Systems Ready")
-                        .font(.subheadline.weight(.medium))
-                    Text(model.usesVietnamese ? "Nhấn Tiếp theo để căn chỉnh giá đỡ." : "Tap Next to continue to mount alignment.")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
+                    // AI Compute Engine
+                    if let status = checkStatus {
+                        CompactCheckRow(
+                            icon: "cpu",
+                            title: model.usesVietnamese ? "AI Engine" : "AI Engine",
+                            subtitle: status.computeAcceleratorLabel,
+                            status: status.metalGPUAvailable,
+                            isChecking: false
+                        )
+                    } else {
+                        CompactCheckRow(
+                            icon: "cpu",
+                            title: model.usesVietnamese ? "AI Engine" : "AI Engine",
+                            subtitle: model.usesVietnamese ? "Đang kiểm tra…" : "Checking…",
+                            status: false,
+                            isChecking: true
+                        )
+                    }
+
+                    // Thermal Status
+                    if let status = checkStatus {
+                        CompactCheckRow(
+                            icon: "thermometer",
+                            title: model.usesVietnamese ? "Thermal" : "Thermal",
+                            subtitle: status.isThermalHealthy
+                                ? (model.usesVietnamese ? "Mát (Nominal)" : "Nominal")
+                                : (model.usesVietnamese ? "Ấm (Warm)" : "Warm"),
+                            status: status.isThermalHealthy,
+                            isChecking: false
+                        )
+                    } else {
+                        CompactCheckRow(
+                            icon: "thermometer",
+                            title: model.usesVietnamese ? "Thermal" : "Thermal",
+                            subtitle: model.usesVietnamese ? "Đang kiểm tra…" : "Checking…",
+                            status: false,
+                            isChecking: true
+                        )
+                    }
                 }
-                .padding(.bottom, 24)
-            } else if let hw = hardwareStatus, hw.isHardwareReady {
-                VStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 32))
-                        .foregroundStyle(.orange)
-                    Text(model.usesVietnamese ? "Phần cứng đã sẵn sàng" : "Hardware Ready")
-                        .font(.subheadline.weight(.medium))
-                    Text(model.usesVietnamese ? "GPS hoặc Hiệu chuẩn chưa sẵn sàng." : "GPS or Mount Calibration not yet ready.")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
+                .padding(.horizontal, 12)
+                .padding(.top, 16)
+
+                if let status = checkStatus, status.isFullyReady {
+                    VStack(spacing: 8) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 32))
+                            .foregroundStyle(.green)
+                        Text(model.usesVietnamese ? "Tất cả hệ thống sẵn sàng" : "All Systems Ready")
+                            .font(.subheadline.weight(.medium))
+                        Text(model.usesVietnamese ? "Nhấn Tiếp theo để căn chỉnh giá đỡ." : "Tap Next to continue to mount alignment.")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                    }
+                    .padding(.top, 12)
+                    .padding(.bottom, 24)
+                } else if let hw = hardwareStatus, hw.isHardwareReady {
+                    VStack(spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 32))
+                            .foregroundStyle(.orange)
+                        Text(model.usesVietnamese ? "Phần cứng đã sẵn sàng" : "Hardware Ready")
+                            .font(.subheadline.weight(.medium))
+                        Text(model.usesVietnamese ? "GPS chưa sẵn sàng." : "GPS not yet ready.")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                    }
+                    .padding(.top, 12)
+                    .padding(.bottom, 24)
                 }
-                .padding(.bottom, 24)
             }
         }
+    }
+
+    // MARK: - Step 2 Subtitles
+
+    private var cameraSubtitle: String {
+        guard let status = checkStatus else { return model.usesVietnamese ? "Đang kiểm tra…" : "Checking…" }
+        return status.cameraReady
+            ? (model.usesVietnamese ? "Đã cấp quyền • 15 FPS" : "Authorized • 15 FPS")
+            : (model.usesVietnamese ? "Chưa cấp quyền" : "Permission required")
+    }
+
+    private var aiModelsSubtitle: String {
+        guard let status = checkStatus else { return model.usesVietnamese ? "Đang nạp mô hình…" : "Loading models…" }
+        return status.aiModelsReady
+            ? (model.usesVietnamese ? "YOLOv8 + UFLDv2 sẵn sàng" : "YOLOv8 + UFLDv2 ready")
+            : (model.usesVietnamese ? "Đang nạp mô hình…" : "Loading models…")
+    }
+
+    private var gpsSubtitle: String {
+        guard let status = checkStatus else { return model.usesVietnamese ? "Đang dò vệ tinh…" : "Acquiring signal…" }
+        return status.gpsReady
+            ? (model.usesVietnamese ? "Tín hiệu vệ tinh tốt" : "Strong satellite fix")
+            : (model.usesVietnamese ? "Đang dò vệ tinh…" : "Acquiring signal…")
+    }
+
+    private var motionSubtitle: String {
+        guard let status = checkStatus else { return model.usesVietnamese ? "Chưa kích hoạt" : "Inactive" }
+        return status.motionReady
+            ? (model.usesVietnamese ? "Cảm biến nghiêng 10 Hz" : "10 Hz attitude active")
+            : (model.usesVietnamese ? "Chưa kích hoạt" : "Inactive")
     }
 
     // MARK: - Step 3: Mount Alignment
 
     private var mountAlignmentStep: some View {
-        VStack(spacing: 0) {
-            calibrationStatusSection
+        ScrollView {
+            VStack(spacing: 10) {
+                calibrationStatusSection
 
-            HoodOffsetDiagramView(hoodOffsetMeters: $model.hoodOffsetMeters, usesVietnamese: model.usesVietnamese)
-                .frame(height: 200)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
+                HoodOffsetDiagramView(hoodOffsetMeters: $model.hoodOffsetMeters, usesVietnamese: model.usesVietnamese)
+                    .frame(height: 135)
+                    .padding(.horizontal, 16)
 
-            VStack(spacing: 8) {
-                HStack {
-                    Text(model.usesVietnamese ? "Khoảng cách:" : "Distance:").font(.subheadline.weight(.medium))
-                    Spacer()
-                    Text(String(format: "%.1f m", model.hoodOffsetMeters)).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                VStack(spacing: 8) {
+                    HStack {
+                        Text(model.usesVietnamese ? "Khoảng cách:" : "Distance:").font(.subheadline.weight(.medium))
+                        Spacer()
+                        Text(String(format: "%.1f m", model.hoodOffsetMeters)).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                    }
+                    Slider(value: $model.hoodOffsetMeters, in: 0.0...3.0, step: 0.1) {
+                        Text(model.usesVietnamese ? "Khoảng cách nắp capo" : "Hood Offset")
+                    } minimumValueLabel: { Text("0.0 m").font(.caption2).foregroundStyle(.secondary) } maximumValueLabel: { Text("3.0 m").font(.caption2).foregroundStyle(.secondary) }
+                    .tint(Color.accentColor)
                 }
-                Slider(value: $model.hoodOffsetMeters, in: 0.0...3.0, step: 0.1) {
-                    Text(model.usesVietnamese ? "Khoảng cách nắp capo" : "Hood Offset")
-                } minimumValueLabel: { Text("0.0 m").font(.caption2).foregroundStyle(.secondary) } maximumValueLabel: { Text("3.0 m").font(.caption2).foregroundStyle(.secondary) }
-                .tint(Color.accentColor)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(Color(.secondarySystemGroupedBackground)).clipShape(RoundedRectangle(cornerRadius: 10))
+                .padding(.horizontal, 16)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            .background(Color(.secondarySystemGroupedBackground)).clipShape(RoundedRectangle(cornerRadius: 10))
-            .padding(.horizontal, 16)
-
-            Button { model.motion.saveCurrentMountAngle() } label: {
-                Label(model.usesVietnamese ? "Lưu góc gắn hiện tại" : "Save Mount Angle", systemImage: "square.and.arrow.down").frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.borderedProminent).controlSize(.regular).padding(.horizontal, 16)
+            .padding(.top, 16)
             .padding(.bottom, 24)
         }
-        .padding(.top, 16)
     }
 
     private var calibrationStatusSection: some View {
@@ -434,8 +473,8 @@ private struct HoodOffsetLayout {
         self.w = width
         self.h = height
         self.groundY = height * 0.80
-        self.carLength = min(width * 0.62, 340.0)
-        self.carHeight = min(height * 0.56, 98.0)
+        self.carLength = min(width * 0.62, 260.0)
+        self.carHeight = min(height * 0.56, 68.0)
         self.rearX = (width - carLength) / 2.0
         self.frontX = rearX + carLength
         self.roofY = groundY - carHeight
