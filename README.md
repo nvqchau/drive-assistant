@@ -93,9 +93,9 @@
 ### Pre-Drive System Check & Mount Calibration Wizard
 - **Automatic first-launch presentation:** On first app launch, a full-screen 3-step wizard appears (`PreDriveSetupView` via `shouldShowPreDriveSetup` binding). Returning drivers go straight to the clean HUD.
 - **Re-openable from Settings:** "Kiểm tra & Cấu hình ban đầu" / "Pre-Drive System Check" button in Settings → Pre-Drive Check section.
-- **Step 1 — Hardware & AI Check:** Live green/amber checklist for Camera authorization, AI model readiness (YOLOv8 86-class + UFLDv2), GPS accuracy (≤ 30 m), Motion sensors (10 Hz gravity-vector), and Mount calibration (saved profile or auto-calibrated).
-- **Step 2 — Windshield Mount & Hood Alignment:** Mini camera preview with live `HorizonAlignmentGuide` (yellow dashed line at calibrated pitch/roll), hood reference line, auto-calibration start button, and hood alignment confirmation toggle.
-- **Step 3 — Vietnamese ADAS Preferences:** Language (VI/EN), Units (Metric/Imperial), FCW/LDW sensitivity sliders, Low-light headlight reminder toggle. Saves preferences and marks setup complete.
+- **Step 1 — Language & Region:** Scrollable view with subtitle, grouped segmented pickers for Language (VI/EN), Region (VN/US/Other), and Units (Metric/Imperial). Compact landscape-optimized layout.
+- **Step 2 — Hardware & AI Check:** 3-column responsive `LazyVGrid` with 6 `CompactCheckRow` cards: Camera, AI Models (YOLOv8 86-class + UFLDv2), GPS, Motion (10 Hz gravity-vector), Mount Calibration, and AI Compute Engine / Thermal readiness. Live green/amber/red status with dynamic subtitles and checking spinner.
+- **Step 3 — Mount Alignment & Preferences:** Scrollable calibration status section + **crisp Path-based Hood Offset Diagram** (`HoodOffsetDiagramView`) with interactive slider for hood offset (meters). **Direct "Save Current Mount Angle" button** persists mount profile immediately. Language (VI/EN), Units (Metric/Imperial), FCW/LDW sensitivity sliders, Low-light headlight reminder toggle. Full Vietnamese localization across all 3 steps.
 - **Readiness evaluator:** `PreDriveCheckEvaluator` struct evaluates all 5 subsystems in real time; `isFullyReady` and `readyCount` drive Step 1 completion gate.
 
 ### In-drive auto-calibration
@@ -175,8 +175,6 @@ DriveAssistant/
     │   ├── vn_adas_unified_ios16.mlpackage/    # Unified 86-class CoreML model (vehicles + Vietnam signs, ~15 MB)
     │   └── ufldv2_lane_ios16.mlpackage/        # UFLDv2 lane detection (CULane crop_ratio=0.6, 4-bit palettized, ~98.5 MB)
     ├── Assets.xcassets
-    ├── Info.plist
-    ├── Assets.xcassets
     ├── Info.plist                      # Camera/location usage, landscape support, launch screen
     └── Sources/
         ├── DriveAssistantApp.swift         # SwiftUI app lifecycle and idle-timer control
@@ -189,10 +187,10 @@ DriveAssistant/
         ├── WeatherService.swift            # Rate-limited Open-Meteo dry/wet lookup
         ├── AlertManager.swift              # Cooldowns, system sounds, Vietnamese speech, synthesized chimes (AVAudioEngine), speed camera 3-tone alert
         ├── DiagnosticsLogStore.swift       # Persistent daily JSONL logging + in-memory ring buffer (5000 events), eventPublisher, export/clear (FileHandle leak fixed)
-        ├── LaneDetector.swift              # UFLDv2 CoreML row-anchor inference (ANE) + Vision contours fallback, stride-based tensor parsing, EMA+grace, single-line synthesis, LDWS
+        ├── LaneDetector.swift              # UFLDv2 CoreML row-anchor inference (ANE) + Vision contours fallback, stride-based tensor parsing, Kalman+grace, single-line synthesis, LDWS
         ├── MotionManager.swift             # CMMotionManager gravity-vector attitude, mount profile, horizon calibration, mount-shift (2 s @ 3.5°), background auto-calibration
         ├── PreDriveCheckEvaluator.swift    # System readiness evaluator: camera, AI models, GPS, motion, mount calibration → isFullyReady/readyCount
-        ├── PreDriveSetupView.swift         # 3-step wizard: Hardware & AI Check, Windshield Mount & Hood Alignment, Vietnamese ADAS Preferences
+        ├── PreDriveSetupView.swift         # 3-step wizard: Step 1 Language/Region/Units, Step 2 Hardware & AI Check (6-card LazyVGrid), Step 3 Mount Alignment (Path-based HoodOffsetDiagramView + slider + Save Mount Angle) + ADAS Preferences
         ├── RoadMetadataService.swift       # Overpass API (OSM) road-type lookup for TT38: oneway, dual_carriageway, lanes, maxspeed, landuse, admin_level=8
         ├── SpeedCameraStore.swift          # 4-tier hybrid: Tier 0 user-pinned, Tier 1 bundled, Tier 2 GitHub OTA, Tier 3 Overpass auto-learning; 500m/±35° proximity, dedup 50m
         └── TrafficSignDetector.swift       # Shared observations from unified model, hybrid YOLO+OCR, confirmation state, advisory badge
@@ -254,7 +252,7 @@ xcodebuild test \
 ---
 
 ### Testing & Code Coverage
-- **169 unit tests** across 10 suites: `BusinessLogicCoverageTests`, `ByteTrackerTests`, `ConcurrencyTests`, `FCWAndStopAndGoTests`, `LaneAndMotionTests`, `RoadMetadataParsingTests`, `SpeedCameraTests`, `TT38AndTSRPrecedenceTests`, `TrafficSignDetectorProcessObservationsTests`, `VideoReplayTests`, `VisionFixtureTests`.
+- **170 unit tests** across 12 suites: `BusinessLogicCoverageTests`, `ByteTrackerTests`, `ConcurrencyTests`, `FCWAndStopAndGoTests`, `HeadlightReminderTests`, `LaneAndMotionTests`, `RoadMetadataParsingTests`, `SpeedCameraTests`, `TT38AndTSRPrecedenceTests`, `TrafficSignDetectorProcessObservationsTests`, `VideoReplayTests`, `VisionFixtureTests`.
 - **Key coverage tests (`BusinessLogicCoverageTests`):**
   - `TC01`: Manual speed sign tap clear → reverts to TT38 statutory
   - `TC02`: 3-tier auto display theme fallback (camera → astronomical → clock)
@@ -287,6 +285,12 @@ xcodebuild test \
 4. At `100%`, the mount angle and horizon offset are automatically saved. The HUD shows **✓ Mount aligned** (green) on next launch.
 5. If the mount shifts (`"⚠ Mount shifted"` appears), simply drive straight again — it will auto-recalibrate once settled.
 6. Optionally enable **Show Horizon Guide** in Settings → **Interface** to see the dashed horizon line on HUD for visual verification (clean HUD default is off, like DriveDeck xADAS).
+
+### Pre-Drive Mount Alignment (wizard Step 3)
+- **Visual Hood Offset Diagram:** Crisp `Path`-based side-view car silhouette with FOV cone, camera position dot, bumper-to-camera dimension arrow, and hood reference line — auto-scales to compact landscape screens (iPhone 12 Pro Max tested).
+- **Interactive hood offset slider** (0.0–1.5 m) with live diagram update.
+- **Direct "Save Current Mount Angle" button** — instantly persists `calibratedPitch`/`calibratedRoll` and `hasSavedMountProfile = true` to `UserDefaults`.
+- **Automatic lateral lane-center offset calibration:** When `showHorizonGuide` is enabled and confident lane rails are detected, the lateral offset auto-calibrates from detected ego-lane center vs. frame center.
 
 ### Distance calibration
 1. Park about one car length (`4.5–5.0 m`) behind a standard sedan.
