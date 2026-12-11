@@ -44,37 +44,46 @@ struct PreDriveSetupView: View {
                 }
 
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    // Previous
-                    Button {
-                        withAnimation { step -= 1 }
-                    } label: {
-                        Image(systemName: "chevron.left")
-                    }
-                    .disabled(step == 0)
-                    .opacity(step == 0 ? 0 : 1)
-                }
+                    HStack(spacing: 12) {
+                        Button {
+                            withAnimation { step -= 1 }
+                        } label: {
+                            Image(systemName: "chevron.left")
+                                .font(.title3.weight(.medium))
+                        }
+                        .frame(width: 34, height: 34)
+                        .background(Color(.secondarySystemGroupedBackground), in: Circle())
+                        .buttonStyle(.plain)
+                        .disabled(step == 0)
+                        .opacity(step == 0 ? 0 : 1)
 
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    // Next / Complete
-                    if step == totalSteps - 1 {
-                        Button {
-                            savePreferences()
-                            model.start()
-                            dismiss()
-                        } label: {
-                            Image(systemName: "checkmark")
-                                .foregroundStyle(.green)
-                                .font(.title3.weight(.semibold))
+                        if step == totalSteps - 1 {
+                            Button {
+                                savePreferences()
+                                model.start()
+                                dismiss()
+                            } label: {
+                                Image(systemName: "checkmark")
+                                    .font(.title3.weight(.semibold))
+                                    .foregroundStyle(.green)
+                            }
+                            .frame(width: 34, height: 34)
+                            .background(Color(.secondarySystemGroupedBackground), in: Circle())
+                            .buttonStyle(.plain)
+                            .disabled(!(hardwareStatus?.isHardwareReady ?? false))
+                        } else {
+                            Button {
+                                if step == 1 && !(hardwareStatus?.isHardwareReady ?? false) { return }
+                                withAnimation { step += 1 }
+                            } label: {
+                                Image(systemName: "chevron.right")
+                                    .font(.title3.weight(.medium))
+                            }
+                            .frame(width: 34, height: 34)
+                            .background(Color(.secondarySystemGroupedBackground), in: Circle())
+                            .buttonStyle(.plain)
+                            .disabled(step == 1 && !(hardwareStatus?.isHardwareReady ?? false))
                         }
-                        .disabled(!(hardwareStatus?.isHardwareReady ?? false))
-                    } else {
-                        Button {
-                            if step == 1 && !(hardwareStatus?.isHardwareReady ?? false) { return }
-                            withAnimation { step += 1 }
-                        } label: {
-                            Image(systemName: "chevron.right")
-                        }
-                        .disabled(step == 1 && !(hardwareStatus?.isHardwareReady ?? false))
                     }
                 }
             }
@@ -242,36 +251,7 @@ struct PreDriveSetupView: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.top, 16)
-
-                if let status = checkStatus, status.isFullyReady {
-                    VStack(spacing: 8) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 32))
-                            .foregroundStyle(.green)
-                        Text(model.usesVietnamese ? "Tất cả hệ thống sẵn sàng" : "All Systems Ready")
-                            .font(.subheadline.weight(.medium))
-                        Text(model.usesVietnamese ? "Nhấn Tiếp theo để căn chỉnh giá đỡ." : "Tap Next to continue to mount alignment.")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                    }
-                    .padding(.top, 12)
-                    .padding(.bottom, 24)
-                } else if let hw = hardwareStatus, hw.isHardwareReady {
-                    VStack(spacing: 8) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.system(size: 32))
-                            .foregroundStyle(.orange)
-                        Text(model.usesVietnamese ? "Phần cứng đã sẵn sàng" : "Hardware Ready")
-                            .font(.subheadline.weight(.medium))
-                        Text(model.usesVietnamese ? "GPS chưa sẵn sàng." : "GPS not yet ready.")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                    }
-                    .padding(.top, 12)
-                    .padding(.bottom, 24)
-                }
+                .padding(.bottom, 24)
             }
         }
     }
