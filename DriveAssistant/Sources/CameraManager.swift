@@ -62,6 +62,7 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
     let session = AVCaptureSession()
     private let output = AVCaptureVideoDataOutput()
     @Published var currentSpeedKMPH: Double = 0
+    @Published var currentYawRateRadPerSec: Double = 0
     var laneDetector: LaneDetector?
     private let sessionQueue = DispatchQueue(label: "drive-assistant.session", qos: .userInitiated)
     private let queue = DispatchQueue(label: "drive-assistant.camera", qos: .userInitiated)
@@ -543,7 +544,7 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
                 runLaneDetector = true
             }
             if runLaneDetector {
-                laneDetector?.processFrame(pixelBuffer: finalPixelBuffer, speedKMPH: currentSpeedKMPH)
+                laneDetector?.processFrame(pixelBuffer: finalPixelBuffer, speedKMPH: currentSpeedKMPH, yawRateRadPerSec: currentYawRateRadPerSec)
             }
         }
 
@@ -643,7 +644,7 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
                 runLaneDetector = (inferenceCount % 2 == 0)  // every 2nd frame on nominal/fair
             }
             if runLaneDetector {
-                laneDetector?.processFrame(pixelBuffer: pixelBuffer, speedKMPH: currentSpeedKMPH)
+                laneDetector?.processFrame(pixelBuffer: pixelBuffer, speedKMPH: currentSpeedKMPH, yawRateRadPerSec: currentYawRateRadPerSec)
             }
         }
 

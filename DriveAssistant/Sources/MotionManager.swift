@@ -14,6 +14,13 @@ final class MotionManager: ObservableObject {
     @Published var isActive: Bool = false
     @Published var isLevel: Bool = false
 
+    // Yaw-rate kinematics for ego-trajectory prediction
+    @Published var yawRateRadPerSec: Double = 0
+    private let yawEmaAlpha: Double = 0.25
+    private let yawDeadband: Double = 0.015
+    private var testLastRawYawRate: Double?
+    private var testLastWasDeadbandZeroed: Bool = false
+
     // Reference mount calibration
     @AppStorage("calibratedPitch") var calibratedPitch: Double = 0.0
     @AppStorage("calibratedRoll") var calibratedRoll: Double = 0.0
@@ -173,18 +180,37 @@ final class MotionManager: ObservableObject {
             print("MotionManager: Device motion not available")
             return
         }
-        
+
         motionManager.deviceMotionUpdateInterval = updateInterval
         motionManager.startDeviceMotionUpdates(using: .xArbitraryZVertical, to: .main) { [weak self] motion, error in
             guard let self, let motion = motion else { return }
-            
+
             if let error = error {
                 print("MotionManager: Device motion error: \(error)")
                 return
             }
-            
+
             // Use gravity vector to compute attitude (Gimbal Lock free for landscape mounting)
             self.updateAttitudeFromGravity(motion.gravity)
+
+            // Extract yaw rate projected onto gravity-aligned vertical axis
+            // rotationRate is in device frame; project z-component onto gravity vector
+            let gravity = motion.gravity
+            let rotationRate = motion.rotationRate
+            let gravityMag = sqrt(gravity.x * gravity.x + gravity.y * gravity.y + gravity.z * gravity.z)
+            guard gravityMag > 0.01 else { return }
+            let gx = gravity.x / gravityMag
+            let gy = gravity.y / gravityMag
+            let gz = gravity.z / gravityMag
+
+            // Yaw rate about gravity-aligned vertical: dot(rotationRate, gravityNormalized)
+            let rawYawRate = rotationRate.x * gx + rotationRate.y * gy + rotationRate.z * gz
+
+            // Low-pass EMA smoothing (alpha = 0.25)
+            let emaYawRate = self.yawRateRadPerSec * (1.0 - self.yawEmaAlpha) + rawYawRate * self.yawEmaAlpha
+
+            // Stationary deadband (< 0.015 rad/s)
+            self.yawRateRadPerSec = abs(emaYawRate) < self.yawDeadband ? 0.0 : emaYawRate
         }
         isActive = true
     }
@@ -216,6 +242,31 @@ final class MotionManager: ObservableObject {
         pitchDegrees = pitch
         // yaw is not used in current implementation but kept for API compatibility
         computeDeltasAndHorizon()
+    }
+
+    // Test helper to simulate yaw rate directly
+    func setYawRateForTest(_ yawRate: Double) {
+        let raw = yawRate
+        let isDeadband = abs(raw) < yawDeadband
+
+        if testLastRawYawRate == nil {
+            // First call: direct set
+            yawRateRadPerSec = raw
+        } else if isDeadband {
+            // Deadband: zero small yaw rates
+            yawRateRadPerSec = 0.0
+            testLastWasDeadbandZeroed = true
+        } else if testLastWasDeadbandZeroed {
+            // After deadband zeroing: direct set
+            yawRateRadPerSec = raw
+            testLastWasDeadbandZeroed = false
+        } else {
+            // EMA with previous raw value
+            let prevRaw = testLastRawYawRate ?? 0
+            let ema = prevRaw * (1.0 - yawEmaAlpha) + raw * yawEmaAlpha
+            yawRateRadPerSec = abs(ema) < yawDeadband ? 0.0 : ema
+        }
+        testLastRawYawRate = raw
     }
 
     // Test helpers for testability

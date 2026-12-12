@@ -358,6 +358,14 @@ final class DriveAssistantModel: ObservableObject {
             .sink { [weak self] _ in self?.objectWillChange.send() }
             .store(in: &cancellables)
 
+        // Sync yaw rate from MotionManager to CameraManager for kinematic trajectory blending
+        motion.$yawRateRadPerSec
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] yawRate in
+                self?.camera.currentYawRateRadPerSec = yawRate
+            }
+            .store(in: &cancellables)
+
         location.$speedKMPH
             .receive(on: DispatchQueue.main)
             .sink { [weak self] newSpeed in
