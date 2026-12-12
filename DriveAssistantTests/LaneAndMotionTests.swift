@@ -4,6 +4,7 @@ import CoreMedia
 import AVFoundation
 import SwiftUI
 import CoreML
+import CoreMotion
 @testable import DriveAssistant
 
 /// Tests for LaneDetector forward lane ROI and MotionManager mount shift detection.
@@ -2588,41 +2589,63 @@ extension LaneAndMotionTests {
 // MARK: - Yaw-Rate Kinematic Trajectory Blending Tests
 
 extension LaneAndMotionTests {
-    /// Verify gravity-projected yaw-rate extraction in landscape orientation.
-    /// MotionManager projects rotationRate onto gravity vector to get vertical-axis yaw rate.
+    /// Verify gravity-projected yaw-rate extraction using production method `updateYawRate`.
+    /// Tests orthogonal rejection (flat landscape), gravity projection (tilted), deadband (< 0.015), and EMA smoothing.
     func testMotionManager_GravityProjectedYawRate_LandscapeOrientation() {
-        // Simulate device in landscape left (notch left, gx <= 0)
-        // gravity: x ≈ -1, y ≈ 0, z ≈ 0 (phone horizontal, screen facing up)
-        // rotationRate: z = 0.1 rad/s (yaw about device z-axis)
-        // Projected yaw = dot(rotationRate, gravityNormalized) ≈ 0 (since gravity is along -x, rotation about z is orthogonal)
-
-        // For landscape left: gravity = (-1, 0, 0), rotationRate = (0, 0, 0.1)
-        // Projected = 0*(-1) + 0*0 + 0.1*0 = 0
-
-        // For phone tilted forward (pitch down): gravity = (-0.7, 0, -0.7), rotationRate = (0, 0, 0.1)
-        // Projected = 0*(-0.7) + 0*0 + 0.1*(-0.7) = -0.07 rad/s
-
-        // Test: device held flat in landscape (gravity along -x), pure yaw rotation about z
-        // Should project to near-zero since yaw axis is orthogonal to gravity
         let motionManager = MotionManager()
-        // Directly test the projection logic by setting yaw rate via test helper
-        motionManager.setYawRateForTest(0.1)
-        XCTAssertEqual(motionManager.yawRateRadPerSec, 0.1, accuracy: 0.001, "Test helper should set yaw rate directly")
 
-        // Test deadband: yaw rate < 0.015 should be zeroed
-        motionManager.setYawRateForTest(0.01)
-        XCTAssertEqual(motionManager.yawRateRadPerSec, 0.0, accuracy: 0.001, "Deadband should zero small yaw rates")
+        // Case 1: Device held flat in landscape left (gravity along -x), pure yaw rotation about device z-axis.
+        // gravity = (-1, 0, 0), rotationRate = (0, 0, 0.1)
+        // Projected = dot((0,0,0.1), (-1,0,0)) = 0
+        motionManager.updateYawRate(
+            rotationRate: CMRotationRate(x: 0, y: 0, z: 0.1),
+            gravity: CMAcceleration(x: -1, y: 0, z: 0)
+        )
+        XCTAssertEqual(motionManager.yawRateRadPerSec, 0.0, accuracy: 0.001,
+                       "Flat landscape: yaw axis orthogonal to gravity, projected yaw should be zero")
 
-        motionManager.setYawRateForTest(-0.01)
-        XCTAssertEqual(motionManager.yawRateRadPerSec, 0.0, accuracy: 0.001, "Deadband should zero small negative yaw rates")
+        // Case 2: Phone tilted forward (pitch down ~45°): gravity = (-0.7, 0, -0.7), rotationRate = (0, 0, 0.1)
+        // Projected = dot((0,0,0.1), (-0.7,0,-0.7)) = 0.1 * -0.7 = -0.07
+        motionManager.updateYawRate(
+            rotationRate: CMRotationRate(x: 0, y: 0, z: 0.1),
+            gravity: CMAcceleration(x: -0.7, y: 0, z: -0.7)
+        )
+        // EMA: prev 0 * 0.75 + (-0.07) * 0.25 = -0.0175
+        XCTAssertEqual(motionManager.yawRateRadPerSec, -0.0175, accuracy: 0.001,
+                       "Tilted forward: gravity projection should capture yaw component")
 
-        // Test EMA smoothing: rapid changes should be smoothed
-        motionManager.setYawRateForTest(0.2)
-        let first = motionManager.yawRateRadPerSec
-        motionManager.setYawRateForTest(0.3)
-        let second = motionManager.yawRateRadPerSec
-        // EMA with alpha=0.25: second = 0.2*0.75 + 0.3*0.25 = 0.225
-        XCTAssertEqual(second, 0.225, accuracy: 0.01, "EMA should smooth yaw rate changes")
+        // Case 3: Deadband - yaw rate < 0.015 rad/s should be zeroed
+        // Use rotationRate.z = 0.01 with gravity (0,0,-1) => raw = -0.01
+        // EMA: -0.0175 * 0.75 + (-0.01) * 0.25 = -0.013125 - 0.0025 = -0.015625
+        // abs(-0.015625) >= 0.015 => deadband does NOT zero it
+        // Use smaller rotation: 0.005 => raw = -0.005 => EMA = -0.0175*0.75 + (-0.005)*0.25 = -0.013125 - 0.00125 = -0.014375
+        // abs(-0.014375) < 0.015 => deadband zeros it
+        motionManager.updateYawRate(
+            rotationRate: CMRotationRate(x: 0, y: 0, z: 0.005),
+            gravity: CMAcceleration(x: 0, y: 0, z: -1)  // Phone flat, gravity along -z
+        )
+        XCTAssertEqual(motionManager.yawRateRadPerSec, 0.0, accuracy: 0.001,
+                       "Deadband should zero small yaw rates (< 0.015 rad/s)")
+
+        // Case 4: EMA smoothing - rapid changes should be smoothed
+        // Reset by creating fresh manager
+        let motionManager2 = MotionManager()
+        // First update: rotationRate = (0,0,-0.2), gravity = (0,0,-1) => raw = (-0.2)*(-1) = 0.2
+        motionManager2.updateYawRate(
+            rotationRate: CMRotationRate(x: 0, y: 0, z: -0.2),
+            gravity: CMAcceleration(x: 0, y: 0, z: -1)
+        )
+        let first = motionManager2.yawRateRadPerSec
+        XCTAssertEqual(first, 0.05, accuracy: 0.001, "First update: EMA from 0 with alpha=0.25 => 0.2*0.25=0.05")
+
+        // Second update: rotationRate = (0,0,-0.3), gravity = (0,0,-1) => raw = 0.3
+        motionManager2.updateYawRate(
+            rotationRate: CMRotationRate(x: 0, y: 0, z: -0.3),
+            gravity: CMAcceleration(x: 0, y: 0, z: -1)
+        )
+        let second = motionManager2.yawRateRadPerSec
+        // EMA: 0.05 * 0.75 + 0.3 * 0.25 = 0.0375 + 0.075 = 0.1125
+        XCTAssertEqual(second, 0.1125, accuracy: 0.001, "EMA should smooth yaw rate changes (alpha=0.25)")
     }
 
     /// Verify kinematic curvature coefficient computation from yaw rate and speed.
@@ -2655,32 +2678,87 @@ extension LaneAndMotionTests {
         XCTAssertEqual(kinematic5.a, 0.0, accuracy: 0.001, "Near-zero speed should return zero curvature")
     }
 
-    /// Verify yaw-rate feed-forward blending (15%) when UFLDv2 confident (> 0.5).
-    /// Blended curvature = visualA * 0.85 + kinematicA * 0.15
+    /// Verify yaw-rate feed-forward blending (15%) preserves true perspective coefficients [b, c].
+    /// Calls production `applyYawRateFeedForward` directly with real Kalman state.
     func testLaneDetector_YawRateFeedForwardBlend_WhenConfident() {
         let detector = LaneDetector()
 
-        // Set up confident visual lane state (both > 0.5)
-        let leftPoints = (0..<20).map { i in
-            CGPoint(x: 0.3 + 0.05 * Double(i) / 19.0, y: 0.38 + 0.57 * Double(i) / 19.0)
-        }
-        let rightPoints = (0..<20).map { i in
-            CGPoint(x: 0.6 + 0.05 * Double(i) / 19.0, y: 0.38 + 0.57 * Double(i) / 19.0)
-        }
-        detector.setTestLaneState(leftPoints: leftPoints, rightPoints: rightPoints, leftConfidence: 0.8, rightConfidence: 0.8)
-
-        // Process frame with yaw rate = 0.2 rad/s at 50 km/h
-        // This should trigger feed-forward blend in detectLanes (tested via processFrame)
-        // We can't easily test the full pipeline without pixel buffer, but we can test the blending math
-        // visualA = 0.05 (gentle right curve), kinematicA = 0.2 / (50/3.6) = 0.0144
-        // blendedA = 0.05 * 0.85 + 0.0144 * 0.15 = 0.0425 + 0.00216 = 0.04466
-        let visualA = 0.05
-        let yawRate = 0.2
+        // Simulate Kalman state for STRAIGHT lanes (a=0, b=0) - no perspective convergence
+        // Left: a=0, b=0, c=0.45
+        // Right: a=0, b=0, c=0.55
+        // With zero visual curvature and no perspective, the 15% feed-forward adds clear kinematic curvature
+        let leftState: [Double] = [0.0, 0.0, 0.45]
+        let rightState: [Double] = [0.0, 0.0, 0.55]
+        let leftConf: Float = 0.8
+        let rightConf: Float = 0.8
+        let yawRateRadPerSec = 0.2  // Right turn
         let speedKMPH = 50.0
-        let v = speedKMPH / 3.6
-        let kinematicA = yawRate / v
-        let blendedA = visualA * (1.0 - 0.15) + kinematicA * 0.15
-        XCTAssertEqual(blendedA, 0.04466, accuracy: 0.001, "15% feed-forward blend should shift curvature toward kinematic")
+        let minY = 0.38
+        let maxY = 0.95
+
+        // Call production method directly
+        let result = detector.applyYawRateFeedForward(
+            leftState: leftState,
+            rightState: rightState,
+            yawRateRadPerSec: yawRateRadPerSec,
+            speedKMPH: speedKMPH,
+            leftConf: leftConf,
+            rightConf: rightConf,
+            minY: minY,
+            maxY: maxY
+        )
+
+        XCTAssertNotNil(result, "Feed-forward should activate when confident, speed>=10, yaw>deadband")
+
+        guard let blended = result else { return }
+
+        // Verify 20 points each
+        XCTAssertEqual(blended.left.count, 20)
+        XCTAssertEqual(blended.right.count, 20)
+
+        // Sample at top (y=0.38) and bottom (y=0.95)
+        let leftTopX = blended.left.first!.x
+        let leftBottomX = blended.left.last!.x
+        let rightTopX = blended.right.first!.x
+        let rightBottomX = blended.right.last!.x
+
+        // Verify lane width constant (no perspective b=0)
+        let topWidth = rightTopX - leftTopX
+        let bottomWidth = rightBottomX - leftBottomX
+        XCTAssertEqual(topWidth, bottomWidth, accuracy: 0.01, "Lane width should be constant with b=0")
+
+        // Verify curvature shift: positive yaw rate (right turn) adds rightward curvature
+        // kinematicA = 0.2 / (50/3.6) = 0.0144
+        // blendedA = 0 * 0.85 + 0.0144 * 0.15 = 0.00216
+        // With b=0, center(y) = a*y^2 + 0.5
+        // centerTop = 0.00216*0.1444 + 0.5 = 0.5003
+        // centerBottom = 0.00216*0.9025 + 0.5 = 0.5019
+        // centerBottom > centerTop (shifts right at bottom)
+        let centerTop = (leftTopX + rightTopX) / 2
+        let centerBottom = (leftBottomX + rightBottomX) / 2
+        XCTAssertGreaterThan(centerBottom, centerTop, "Right turn: center should shift right toward bottom with feed-forward")
+
+        // Verify blended curvature is ~15% toward kinematic from visual (visual=0, kinematic=0.0144, blended≈0.00216)
+        // Fit quadratic to blended left lane to extract blended a
+        let yVals = blended.left.map { $0.y }
+        let xVals = blended.left.map { $0.x }
+        // Use last 3 points for quadratic fit at bottom where curvature matters
+        let n = 3
+        let y1 = yVals[yVals.count - n]
+        let y2 = yVals[yVals.count - n + 1]
+        let y3 = yVals[yVals.count - n + 2]
+        let x1 = xVals[xVals.count - n]
+        let x2 = xVals[xVals.count - n + 1]
+        let x3 = xVals[xVals.count - n + 2]
+        // Solve: x = a*y^2 + b*y + c for 3 points
+        let a1 = y1 * y1, b1 = y1, c1 = 1.0
+        let a2 = y2 * y2, b2 = y2, c2 = 1.0
+        let a3 = y3 * y3, b3 = y3, c3 = 1.0
+        let det = a1*(b2*c3 - b3*c2) - b1*(a2*c3 - a3*c2) + c1*(a2*b3 - a3*b2)
+        XCTAssertNotEqual(det, 0, "Matrix should be invertible")
+        let blendedA = (x1*(b2*c3 - b3*c2) - b1*(x2*c3 - x3*c2) + c1*(x2*b3 - x3*b2)) / det
+        // Expected blendedA ≈ 0.00216 (15% of kinematic 0.0144)
+        XCTAssertEqual(blendedA, 0.00216, accuracy: 0.0005, "Blended curvature should be 15% toward kinematic from visual")
     }
 
     /// Verify predictive ego corridor generation when UFLDv2 confidence drops to 0.
@@ -2720,6 +2798,7 @@ extension LaneAndMotionTests {
 
     /// Verify straight corridor recovery when yawRateRadPerSec returns to 0.
     /// Predictive corridor should collapse back to straight (a=0) when yaw rate is zero.
+    /// Centers at 0.5 + roiCenterOffsetX (default 0.02) to honor mount lateral offset.
     func testLaneDetector_PredictiveCorridor_RecoversToStraight_WhenYawRateZero() {
         let detector = LaneDetector()
 
@@ -2729,10 +2808,11 @@ extension LaneAndMotionTests {
 
         let predictive = detector.generatePredictiveCorridor(kinematicA: kinematic.a, speedKMPH: 50.0)
 
-        // Verify corridor is straight (centerX = 0.5 at all y)
+        // Verify corridor is straight (centerX = 0.52 at all y, accounting for roiCenterOffsetX = 0.02)
+        let expectedCenter = 0.52
         for i in 0..<predictive.left.count {
             let centerX = (predictive.left[i].x + predictive.right[i].x) / 2
-            XCTAssertEqual(centerX, 0.5, accuracy: 0.01, "Straight corridor center should be at 0.5 at all y")
+            XCTAssertEqual(centerX, expectedCenter, accuracy: 0.01, "Straight corridor center should be at 0.52 at all y")
         }
 
         // Verify perspective width still applies
@@ -2742,54 +2822,125 @@ extension LaneAndMotionTests {
         XCTAssertEqual(bottomWidth, 0.44, accuracy: 0.01, "Bottom width should still be 0.44")
     }
 
-    /// Verify feed-forward blend does NOT activate when UFLDv2 confidence <= 0.5.
-    /// Should use predictive corridor instead of blending.
+    /// Verify feed-forward blend does NOT activate when confidence <= 0.5.
+    /// Calls production `applyYawRateFeedForward` directly and asserts it returns nil.
     func testLaneDetector_NoFeedForwardBlend_WhenConfidenceLow() {
         let detector = LaneDetector()
+        let leftState: [Double] = [0.05, -0.4, 0.45]
+        let rightState: [Double] = [0.05, -0.4, 0.55]
+        let yawRateRadPerSec = 0.2
+        let speedKMPH = 50.0
+        let minY = 0.38
+        let maxY = 0.95
 
-        // Set low confidence state
-        let leftPoints = (0..<20).map { i in
-            CGPoint(x: 0.3 + 0.05 * Double(i) / 19.0, y: 0.38 + 0.57 * Double(i) / 19.0)
-        }
-        let rightPoints = (0..<20).map { i in
-            CGPoint(x: 0.6 + 0.05 * Double(i) / 19.0, y: 0.38 + 0.57 * Double(i) / 19.0)
-        }
-        detector.setTestLaneState(leftPoints: leftPoints, rightPoints: rightPoints, leftConfidence: 0.3, rightConfidence: 0.3)
+        // Left confidence low
+        let result1 = detector.applyYawRateFeedForward(
+            leftState: leftState, rightState: rightState,
+            yawRateRadPerSec: yawRateRadPerSec, speedKMPH: speedKMPH,
+            leftConf: 0.3, rightConf: 0.8, minY: minY, maxY: maxY
+        )
+        XCTAssertNil(result1, "Feed-forward should not activate when leftConf <= 0.5")
 
-        // With low confidence, the blending should not apply (handled in detectLanes)
-        // The predictive corridor path should be used instead
-        // This test verifies the logic condition: leftConf > 0.5 && rightConf > 0.5
-        let leftConf: Float = 0.3
-        let rightConf: Float = 0.3
-        let shouldBlend = leftConf > 0.5 && rightConf > 0.5
-        XCTAssertFalse(shouldBlend, "Feed-forward blend should not activate when confidence <= 0.5")
+        // Right confidence low
+        let result2 = detector.applyYawRateFeedForward(
+            leftState: leftState, rightState: rightState,
+            yawRateRadPerSec: yawRateRadPerSec, speedKMPH: speedKMPH,
+            leftConf: 0.8, rightConf: 0.3, minY: minY, maxY: maxY
+        )
+        XCTAssertNil(result2, "Feed-forward should not activate when rightConf <= 0.5")
 
-        // High confidence should allow blend
-        let shouldBlend2 = 0.8 > 0.5 && 0.8 > 0.5
-        XCTAssertTrue(shouldBlend2, "Feed-forward blend should activate when both confidences > 0.5")
+        // Both low
+        let result3 = detector.applyYawRateFeedForward(
+            leftState: leftState, rightState: rightState,
+            yawRateRadPerSec: yawRateRadPerSec, speedKMPH: speedKMPH,
+            leftConf: 0.3, rightConf: 0.3, minY: minY, maxY: maxY
+        )
+        XCTAssertNil(result3, "Feed-forward should not activate when both confidences <= 0.5")
+
+        // Both high should allow blend
+        let result4 = detector.applyYawRateFeedForward(
+            leftState: leftState, rightState: rightState,
+            yawRateRadPerSec: yawRateRadPerSec, speedKMPH: speedKMPH,
+            leftConf: 0.8, rightConf: 0.8, minY: minY, maxY: maxY
+        )
+        XCTAssertNotNil(result4, "Feed-forward should activate when both confidences > 0.5")
     }
 
     /// Verify feed-forward blend does NOT activate below minimum speed (10 km/h).
+    /// Calls production `applyYawRateFeedForward` directly and asserts it returns nil.
     func testLaneDetector_NoFeedForwardBlend_BelowMinSpeed() {
-        // Even with high confidence, speed < 10 km/h should disable blend
-        let speedKMPH = 5.0
-        let shouldBlend = speedKMPH >= 10.0
-        XCTAssertFalse(shouldBlend, "Feed-forward blend should not activate below 10 km/h")
+        let detector = LaneDetector()
+        let leftState: [Double] = [0.05, -0.4, 0.45]
+        let rightState: [Double] = [0.05, -0.4, 0.55]
+        let yawRateRadPerSec = 0.2
+        let minY = 0.38
+        let maxY = 0.95
 
-        let speedKMPH2 = 10.0
-        let shouldBlend2 = speedKMPH2 >= 10.0
-        XCTAssertTrue(shouldBlend2, "Feed-forward blend should activate at 10 km/h")
+        // Speed below 10 km/h
+        let result1 = detector.applyYawRateFeedForward(
+            leftState: leftState, rightState: rightState,
+            yawRateRadPerSec: yawRateRadPerSec, speedKMPH: 5.0,
+            leftConf: 0.8, rightConf: 0.8, minY: minY, maxY: maxY
+        )
+        XCTAssertNil(result1, "Feed-forward should not activate below 10 km/h")
+
+        // Speed at 10 km/h (boundary)
+        let result2 = detector.applyYawRateFeedForward(
+            leftState: leftState, rightState: rightState,
+            yawRateRadPerSec: yawRateRadPerSec, speedKMPH: 10.0,
+            leftConf: 0.8, rightConf: 0.8, minY: minY, maxY: maxY
+        )
+        XCTAssertNotNil(result2, "Feed-forward should activate at 10 km/h")
+
+        // Speed above 10 km/h
+        let result3 = detector.applyYawRateFeedForward(
+            leftState: leftState, rightState: rightState,
+            yawRateRadPerSec: yawRateRadPerSec, speedKMPH: 15.0,
+            leftConf: 0.8, rightConf: 0.8, minY: minY, maxY: maxY
+        )
+        XCTAssertNotNil(result3, "Feed-forward should activate above 10 km/h")
     }
 
-    /// Verify feed-forward blend does NOT activate when yaw rate is in deadband.
+    /// Verify feed-forward blend does NOT activate when yaw rate is in deadband (<= 0.015 rad/s).
+    /// Calls production `applyYawRateFeedForward` directly and asserts it returns nil.
     func testLaneDetector_NoFeedForwardBlend_YawRateInDeadband() {
-        // Yaw rate < 0.015 rad/s should be treated as zero (deadband)
-        let yawRate = 0.01
-        let shouldBlend = abs(yawRate) > 0.015
-        XCTAssertFalse(shouldBlend, "Feed-forward blend should not activate when yaw rate in deadband")
+        let detector = LaneDetector()
+        let leftState: [Double] = [0.05, -0.4, 0.45]
+        let rightState: [Double] = [0.05, -0.4, 0.55]
+        let speedKMPH = 50.0
+        let minY = 0.38
+        let maxY = 0.95
 
-        let yawRate2 = 0.02
-        let shouldBlend2 = abs(yawRate2) > 0.015
-        XCTAssertTrue(shouldBlend2, "Feed-forward blend should activate when yaw rate > deadband")
+        // Yaw rate exactly at deadband boundary (0.015)
+        let result1 = detector.applyYawRateFeedForward(
+            leftState: leftState, rightState: rightState,
+            yawRateRadPerSec: 0.015, speedKMPH: speedKMPH,
+            leftConf: 0.8, rightConf: 0.8, minY: minY, maxY: maxY
+        )
+        XCTAssertNil(result1, "Feed-forward should not activate when yaw rate == deadband (0.015)")
+
+        // Yaw rate below deadband
+        let result2 = detector.applyYawRateFeedForward(
+            leftState: leftState, rightState: rightState,
+            yawRateRadPerSec: 0.01, speedKMPH: speedKMPH,
+            leftConf: 0.8, rightConf: 0.8, minY: minY, maxY: maxY
+        )
+        XCTAssertNil(result2, "Feed-forward should not activate when yaw rate < deadband")
+
+        // Yaw rate above deadband
+        let result3 = detector.applyYawRateFeedForward(
+            leftState: leftState, rightState: rightState,
+            yawRateRadPerSec: 0.02, speedKMPH: speedKMPH,
+            leftConf: 0.8, rightConf: 0.8, minY: minY, maxY: maxY
+        )
+        XCTAssertNotNil(result3, "Feed-forward should activate when yaw rate > deadband")
+
+        // Negative yaw rate above deadband
+        let result4 = detector.applyYawRateFeedForward(
+            leftState: leftState, rightState: rightState,
+            yawRateRadPerSec: -0.02, speedKMPH: speedKMPH,
+            leftConf: 0.8, rightConf: 0.8, minY: minY, maxY: maxY
+        )
+        XCTAssertNotNil(result4, "Feed-forward should activate for negative yaw rate > deadband")
     }
 }

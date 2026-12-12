@@ -194,27 +194,31 @@ final class MotionManager: ObservableObject {
             self.updateAttitudeFromGravity(motion.gravity)
 
             // Extract yaw rate projected onto gravity-aligned vertical axis
-            // rotationRate is in device frame; project z-component onto gravity vector
-            let gravity = motion.gravity
-            let rotationRate = motion.rotationRate
-            let gravityMag = sqrt(gravity.x * gravity.x + gravity.y * gravity.y + gravity.z * gravity.z)
-            guard gravityMag > 0.01 else { return }
-            let gx = gravity.x / gravityMag
-            let gy = gravity.y / gravityMag
-            let gz = gravity.z / gravityMag
-
-            // Yaw rate about gravity-aligned vertical: dot(rotationRate, gravityNormalized)
-            let rawYawRate = rotationRate.x * gx + rotationRate.y * gy + rotationRate.z * gz
-
-            // Low-pass EMA smoothing (alpha = 0.25)
-            let emaYawRate = self.yawRateRadPerSec * (1.0 - self.yawEmaAlpha) + rawYawRate * self.yawEmaAlpha
-
-            // Stationary deadband (< 0.015 rad/s)
-            self.yawRateRadPerSec = abs(emaYawRate) < self.yawDeadband ? 0.0 : emaYawRate
+            self.updateYawRate(rotationRate: motion.rotationRate, gravity: motion.gravity)
         }
         isActive = true
     }
-    
+
+    /// Update yaw rate from CoreMotion rotationRate and gravity.
+    /// Projects rotationRate onto gravity vector (vertical axis), applies EMA (alpha=0.25) and deadband (0.015 rad/s).
+    /// Internal for testability: both live CMDeviceMotion updates and unit tests call this exact method.
+    internal func updateYawRate(rotationRate: CMRotationRate, gravity: CMAcceleration) {
+        let gravityMag = sqrt(gravity.x * gravity.x + gravity.y * gravity.y + gravity.z * gravity.z)
+        guard gravityMag > 0.01 else { return }
+        let gx = gravity.x / gravityMag
+        let gy = gravity.y / gravityMag
+        let gz = gravity.z / gravityMag
+
+        // Yaw rate about gravity-aligned vertical: dot(rotationRate, gravityNormalized)
+        let rawYawRate = rotationRate.x * gx + rotationRate.y * gy + rotationRate.z * gz
+
+        // Low-pass EMA smoothing (alpha = 0.25)
+        let emaYawRate = self.yawRateRadPerSec * (1.0 - self.yawEmaAlpha) + rawYawRate * self.yawEmaAlpha
+
+        // Stationary deadband (< 0.015 rad/s)
+        self.yawRateRadPerSec = abs(emaYawRate) < self.yawDeadband ? 0.0 : emaYawRate
+    }
+
     /// Call from DriveAssistantModel when driving straight with stable lead vehicle
     func updateEffectiveHorizonFromVision(inferredHorizonY: Double) {
         // Slow EMA toward vision-inferred horizon

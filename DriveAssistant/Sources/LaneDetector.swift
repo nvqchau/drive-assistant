@@ -662,19 +662,26 @@ final class LaneDetector: ObservableObject {
            let (leftFit, rightFit, allValidRails) = runUFLDv2Inference(pixelBuffer: pixelBuffer, imageSize: CGSize(width: width, height: height)) {
 
             // Apply Kalman filter smoothing with grace window
-            let (smoothedLeft, smoothedRight, leftConf, rightConf, visualCurvatureA) = applyKalmanSmoothing(leftFit: leftFit, rightFit: rightFit)
+            let (smoothedLeft, smoothedRight, leftConf, rightConf, visualCurvatureA, leftState, rightState) = applyKalmanSmoothing(leftFit: leftFit, rightFit: rightFit)
 
             // Yaw-rate feed-forward blending (15%) when UFLDv2 confident (> 0.5)
+            // Preserves true perspective coefficients [b, c] from Kalman state
             var blendedLeft = smoothedLeft
             var blendedRight = smoothedRight
-            if leftConf > 0.5 && rightConf > 0.5 && abs(yawRateRadPerSec) > 0.015 && speedKMPH >= 10.0 {
-                let kinematic = computeKinematicCurvature(yawRateRadPerSec: yawRateRadPerSec, speedKMPH: speedKMPH)
-                let blendedA = visualCurvatureA * (1.0 - yawFeedForwardBlend) + kinematic.a * yawFeedForwardBlend
-                // Regenerate points with blended curvature
-                let minY = roiTopY
-                let maxY = roiBottomY
-                blendedLeft = sampleQuadraticPoints(a: blendedA, b: kinematic.b, c: kinematic.c, startY: minY, endY: maxY)
-                blendedRight = sampleQuadraticPoints(a: blendedA, b: kinematic.b, c: kinematic.c + (roiBottomWidth - roiTopWidth) / 2.0, startY: minY, endY: maxY)
+            let minY = roiTopY
+            let maxY = roiBottomY
+            if let feedForwardResult = applyYawRateFeedForward(
+                leftState: leftState,
+                rightState: rightState,
+                yawRateRadPerSec: yawRateRadPerSec,
+                speedKMPH: speedKMPH,
+                leftConf: leftConf,
+                rightConf: rightConf,
+                minY: minY,
+                maxY: maxY
+            ) {
+                blendedLeft = feedForwardResult.left
+                blendedRight = feedForwardResult.right
                 // Store visual curvature for predictive mode continuity
                 lastVisualCurvatureA = visualCurvatureA
                 isInPredictiveKinematicMode = false
@@ -839,19 +846,26 @@ final class LaneDetector: ObservableObject {
         let (leftFit, rightFit) = fitLaneCurves(leftLines: leftLines, rightLines: rightLines, cropRect: normalizedCropRect, imageSize: CGSize(width: width, height: height))
 
         // Apply Kalman filter smoothing with grace window
-        let (smoothedLeft, smoothedRight, leftConf, rightConf, visualCurvatureA) = applyKalmanSmoothing(leftFit: leftFit, rightFit: rightFit)
+        let (smoothedLeft, smoothedRight, leftConf, rightConf, visualCurvatureA, leftState, rightState) = applyKalmanSmoothing(leftFit: leftFit, rightFit: rightFit)
 
-        // Yaw-rate feed-forward blending (15%) when UFLDv2 confident (> 0.5)
+        // Yaw-rate feed-forward blending (15%) when Vision confident (> 0.5)
+        // Preserves true perspective coefficients [b, c] from Kalman state
         var blendedLeft = smoothedLeft
         var blendedRight = smoothedRight
-        if leftConf > 0.5 && rightConf > 0.5 && abs(yawRateRadPerSec) > 0.015 && speedKMPH >= 10.0 {
-            let kinematic = computeKinematicCurvature(yawRateRadPerSec: yawRateRadPerSec, speedKMPH: speedKMPH)
-            let blendedA = visualCurvatureA * (1.0 - yawFeedForwardBlend) + kinematic.a * yawFeedForwardBlend
-            // Regenerate points with blended curvature
-            let minY = roiTopY
-            let maxY = roiBottomY
-            blendedLeft = sampleQuadraticPoints(a: blendedA, b: kinematic.b, c: kinematic.c, startY: minY, endY: maxY)
-            blendedRight = sampleQuadraticPoints(a: blendedA, b: kinematic.b, c: kinematic.c + (roiBottomWidth - roiTopWidth) / 2.0, startY: minY, endY: maxY)
+        let minY = roiTopY
+        let maxY = roiBottomY
+        if let feedForwardResult = applyYawRateFeedForward(
+            leftState: leftState,
+            rightState: rightState,
+            yawRateRadPerSec: yawRateRadPerSec,
+            speedKMPH: speedKMPH,
+            leftConf: leftConf,
+            rightConf: rightConf,
+            minY: minY,
+            maxY: maxY
+        ) {
+            blendedLeft = feedForwardResult.left
+            blendedRight = feedForwardResult.right
             // Store visual curvature for predictive mode continuity
             lastVisualCurvatureA = visualCurvatureA
             isInPredictiveKinematicMode = false
@@ -1547,20 +1561,22 @@ final class LaneDetector: ObservableObject {
     /// On valid fit: predict() + update(measuredCoefficients:) and sample 20 points along y in [startY, endY] clamped to [0.02, 0.98].
     /// During dropouts (up to graceFrames = 15): coast via predict() before fading back to static fallback.
     /// Preserves bottom lane-width guard (0.22 to 0.65) and Single-Line Synthesis.
-    /// Returns: (leftPoints, rightPoints, leftConf, rightConf, visualCurvatureA)
-    internal func applyKalmanSmoothing(leftFit: [CGPoint]?, rightFit: [CGPoint]?) -> (left: [CGPoint], right: [CGPoint], leftConf: Float, rightConf: Float, visualCurvatureA: Double) {
+    /// Returns: (leftPoints, rightPoints, leftConf, rightConf, visualCurvatureA, leftState, rightState)
+    internal func applyKalmanSmoothing(leftFit: [CGPoint]?, rightFit: [CGPoint]?) -> (left: [CGPoint], right: [CGPoint], leftConf: Float, rightConf: Float, visualCurvatureA: Double, leftState: [Double], rightState: [Double]) {
         var leftConf: Float = 0
         var rightConf: Float = 0
         var smoothedLeft: [CGPoint] = []
         var smoothedRight: [CGPoint] = []
         var visualCurvatureA: Double = 0
+        var leftState: [Double] = [0, 0, 0]
+        var rightState: [Double] = [0, 0, 0]
 
         // Initialize Kalman filters if needed
         if leftKalmanFilter == nil { leftKalmanFilter = LanePolynomialKalmanFilter(graceFrames: graceFrames) }
         if rightKalmanFilter == nil { rightKalmanFilter = LanePolynomialKalmanFilter(graceFrames: graceFrames) }
 
         guard let leftKF = leftKalmanFilter, let rightKF = rightKalmanFilter else {
-            return ([], [], 0, 0, 0)
+            return ([], [], 0, 0, 0, [0, 0, 0], [0, 0, 0])
         }
 
         var leftStateA: Double = 0
@@ -1574,6 +1590,7 @@ final class LaneDetector: ObservableObject {
             leftKF.update(measured: [a, b, c])
             let state = leftKF.getState()
             leftStateA = state[0]
+            leftState = state
             let minY = leftFit.map { $0.y }.min() ?? 0.42
             let maxY = leftFit.map { $0.y }.max() ?? 0.95
             let startY = max(0.02, min(0.98, minY))
@@ -1589,6 +1606,7 @@ final class LaneDetector: ObservableObject {
                 let startY = 0.42
                 let endY = 0.95
                 leftStateA = state[0]
+                leftState = state
                 smoothedLeft = sampleQuadraticPoints(a: state[0], b: state[1], c: state[2], startY: startY, endY: endY)
                 leftConf = max(0.5 - Float(framesSinceConfidentLeft) * 0.5 / Float(graceFrames), 0.1)
             } else {
@@ -1604,6 +1622,7 @@ final class LaneDetector: ObservableObject {
             rightKF.update(measured: [a, b, c])
             let state = rightKF.getState()
             rightStateA = state[0]
+            rightState = state
             let minY = rightFit.map { $0.y }.min() ?? 0.42
             let maxY = rightFit.map { $0.y }.max() ?? 0.95
             let startY = max(0.02, min(0.98, minY))
@@ -1618,6 +1637,7 @@ final class LaneDetector: ObservableObject {
                 let startY = 0.42
                 let endY = 0.95
                 rightStateA = state[0]
+                rightState = state
                 smoothedRight = sampleQuadraticPoints(a: state[0], b: state[1], c: state[2], startY: startY, endY: endY)
                 rightConf = max(0.5 - Float(framesSinceConfidentRight) * 0.5 / Float(graceFrames), 0.1)
             } else {
@@ -1647,9 +1667,60 @@ final class LaneDetector: ObservableObject {
             }
         }
 
-        return (smoothedLeft, smoothedRight, leftConf, rightConf, visualCurvatureA)
+        return (smoothedLeft, smoothedRight, leftConf, rightConf, visualCurvatureA, leftState, rightState)
     }
-    
+
+    /// Apply yaw-rate feed-forward blend (15%) to Kalman-filtered lane rails.
+    /// Preserves each rail's true perspective coefficients [b, c] from Kalman state.
+    /// Only activates when both lanes confident (>0.5), speed >= 10 km/h, and |yawRate| > 0.015 rad/s.
+    /// Returns blended (leftPoints, rightPoints) or nil if guards fail.
+    internal func applyYawRateFeedForward(
+        leftState: [Double],
+        rightState: [Double],
+        yawRateRadPerSec: Double,
+        speedKMPH: Double,
+        leftConf: Float,
+        rightConf: Float,
+        minY: Double,
+        maxY: Double
+    ) -> (left: [CGPoint], right: [CGPoint])? {
+        // Guards: both lanes confident, sufficient speed, yaw rate exceeds deadband
+        guard leftConf > 0.5 && rightConf > 0.5,
+              speedKMPH >= 10.0,
+              abs(yawRateRadPerSec) > 0.015 else {
+            return nil
+        }
+
+        // Compute kinematic curvature: a = yawRate / v, clamped to |a| <= 1.2
+        let v = speedKMPH / 3.6
+        guard v > 0.1 else { return nil }
+        let rawA = yawRateRadPerSec / v
+        let kinematicA = max(-1.2, min(1.2, rawA))
+
+        // Apply 15% feed-forward blend to curvature coefficient 'a' only
+        // Preserve each rail's true perspective b, c from Kalman state
+        let blendedLeftA = leftState[0] * (1.0 - yawFeedForwardBlend) + kinematicA * yawFeedForwardBlend
+        let blendedRightA = rightState[0] * (1.0 - yawFeedForwardBlend) + kinematicA * yawFeedForwardBlend
+
+        // Sample with blended 'a' but original perspective 'b' and 'c'
+        let blendedLeft = sampleQuadraticPoints(
+            a: blendedLeftA,
+            b: leftState[1],
+            c: leftState[2],
+            startY: minY,
+            endY: maxY
+        )
+        let blendedRight = sampleQuadraticPoints(
+            a: blendedRightA,
+            b: rightState[1],
+            c: rightState[2],
+            startY: minY,
+            endY: maxY
+        )
+
+        return (blendedLeft, blendedRight)
+    }
+
     // MARK: - Lane Departure Detection (Anti-False-Positive)
     private func checkLaneDeparture(speedKMPH: Double, vehicleCenterX: Double) {
         let now = CACurrentMediaTime()
@@ -1843,6 +1914,7 @@ final class LaneDetector: ObservableObject {
 
     /// Generate predictive ego corridor from kinematic curvature for 1.5s horizon.
     /// Uses perspective width w(y) to create parallel left/right rails from center trajectory.
+    /// Centers around 0.5 + roiCenterOffsetX to honor mount lateral offset.
     internal func generatePredictiveCorridor(kinematicA: Double, speedKMPH: Double) -> (left: [CGPoint], right: [CGPoint]) {
         let v = speedKMPH / 3.6  // m/s
         let timeHorizon = predictiveCorridorDuration  // 1.5s
@@ -1854,13 +1926,18 @@ final class LaneDetector: ObservableObject {
         // The kinematic trajectory x(y) = a*y^2 defines center path
         // Generate parallel rails using perspective lane width w(y)
 
+        // Read mount lateral offset under lock
+        configLock.lock()
+        let centerXOffset = 0.5 + roiCenterOffsetX
+        configLock.unlock()
+
         var leftPoints: [CGPoint] = []
         var rightPoints: [CGPoint] = []
         let steps = 20
 
         for i in 0..<steps {
             let y = roiTopY + (roiBottomY - roiTopY) * Double(i) / Double(steps - 1)
-            let centerX = kinematicA * y * y + 0.5  // Centered at 0.5, quadratic curvature
+            let centerX = kinematicA * y * y + centerXOffset  // Centered at ego offset, quadratic curvature
             let w = laneWidthAtY(y)
             let halfW = w / 2.0
             let leftX = max(0.02, min(0.98, centerX - halfW))
