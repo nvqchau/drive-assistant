@@ -40,6 +40,24 @@ jobs:
           xcrun xccov view --report --files-for-target DriveAssistant.app build/TestResults.xcresult >> $GITHUB_STEP_SUMMARY
           echo '```' >> $GITHUB_STEP_SUMMARY
 
+      - name: Set App Version & Build Number
+        id: version
+        run: |
+          PLIST=DriveAssistant/Info.plist
+          BUILD_NUM="${{ github.run_number }}"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUM" "$PLIST"
+
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            TAG="${{ github.ref#refs/tags/v }}"
+            /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $TAG" "$PLIST"
+            APP_VERSION="${TAG}-b${BUILD_NUM}"
+          else
+            APP_VERSION="1.0-b${BUILD_NUM}"
+          fi
+
+          echo "APP_VERSION=$APP_VERSION" >> $GITHUB_OUTPUT
+          echo "Set CFBundleVersion=$BUILD_NUM, CFBundleShortVersionString=$([[ "${{ github.ref }}" == refs/tags/v* ]] && echo "${{ github.ref#refs/tags/v }}" || echo "1.0"), APP_VERSION=$APP_VERSION"
+
       - name: Build Release App (Unsigned)
         run: |
           xcodebuild -project DriveAssistant.xcodeproj \
@@ -53,10 +71,12 @@ jobs:
             clean build
 
       - name: Package into .ipa
+        env:
+          APP_VERSION: ${{ steps.version.outputs.APP_VERSION }}
         run: |
           mkdir -p Payload
           cp -r build/Build/Products/Release-iphoneos/DriveAssistant.app Payload/
-          zip -r DriveAssistant-Release.ipa Payload
+          zip -r "DriveAssistant-${APP_VERSION}.ipa" Payload
 
       - name: Upload IPA Artifact
         uses: actions/upload-artifact@v4

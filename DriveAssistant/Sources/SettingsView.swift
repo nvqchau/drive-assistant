@@ -2,6 +2,13 @@ import SwiftUI
 import UIKit
 import PhotosUI
 
+private var appVersionInfo: (short: String, build: String) {
+    let info = Bundle.main.infoDictionary
+    let short = info?["CFBundleShortVersionString"] as? String ?? "1.0"
+    let build = info?["CFBundleVersion"] as? String ?? "1"
+    return (short, build)
+}
+
 struct SettingsView: View {
     @ObservedObject var model: DriveAssistantModel
     @State private var exportURL: URL?
@@ -229,6 +236,13 @@ struct SettingsView: View {
                 .padding(.horizontal, 8)
                 .padding(.vertical, 8)
             }
+
+            // Version info at bottom of sidebar (landscape)
+            let version = appVersionInfo
+            Text("DriveAssistant v\(version.short) (\(version.build))")
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+                .padding(.bottom, 8)
         }
     }
 
@@ -252,6 +266,15 @@ struct SettingsView: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
+        }
+        .safeAreaInset(edge: .bottom) {
+            let version = appVersionInfo
+            Text("DriveAssistant v\(version.short) (\(version.build))")
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity)
+                .background(Color(.systemGroupedBackground))
         }
     }
 
