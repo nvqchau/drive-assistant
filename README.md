@@ -130,11 +130,15 @@
 - **Eco Black HUD:** Replaces live video with black background to reduce power and heat.
 - **Glass effect:** Ultra-thin material cards/pills with night-dim variant.
 - **Screenshot capture:** Flash animation + composites live camera frame + HUD overlay into Photos library. **Fixed black background:** Captures HUD layer into transparent `UIImage` (`format.opaque = false`) via `UIGraphicsImageRendererFormat`, saves/restores `window.backgroundColor` and `rootViewController?.view.backgroundColor = .clear`, then composites `cameraImage` (aspectFill) + `hudImage`. **Silent auto-capture** (no flash/alert) on critical alerts and anomaly events via `debugCaptureTrigger`.
+- **SettingsView (landscape two-column cockpit):** In landscape (`844×390` / `932×430`), a left sidebar (~235 pt) shows a quick-action card to launch **Pre-Drive Setup** and 5 color-badged category pills (Safety & Alerts, Lane & Mount, HUD Interface, Pinned Cameras, Replay & Diagnostics). Right detail pane displays only the selected category's `GroupBox` cards with zero cross-section scrolling + top-right **Done** button. In portrait, a horizontal scrolling category pill bar enables the same 5-tab switching.
+- **Tactile stepper controls** replace finicky sliders for high-frequency calibration: `calibrationFactor` (±0.05), `hoodOffsetMeters` (±0.1 m), `laneCenterOffsetX` (±0.01), `overspeedToleranceKmh` (±1 km/h), `ldwsMinSpeedKmh` (±5 km/h) — large 36×36 pt `−`/`+` buttons flanking a bold monospaced readout, usable one-handed on windshield mount.
+- **Daily Diagnostic Log Browser:** In Replay & Diagnostics pane, lists saved daily log files (`DriveAssistant-yyyy-MM-dd.jsonl`) with date, event count, file size; one-tap export/share (wraps into standard `DriveAssistant-Export-<date>.json` payload) and swipe-to-delete, alongside existing quick export/clear-all.
+- **Dashcam Video Replay** promoted as prominent primary action card at top of Replay & Diagnostics pane.
 - Settings expose: Distance rule, calibration factor, hood offset, lane center offset, time headway, road condition, language (VI/EN), voice alerts, LDWS enable + speed threshold, display theme, mirror mode, Eco HUD, glass effect, horizon guide (defaults off for clean HUD), out-of-lane vehicles, mount calibration save/reset, and **Pre-Drive System Check** button to re-open the 3-step setup wizard anytime.
 - **TSR Settings:** "Speed Sign Recognition" toggle (default on) + "Overspeed tolerance" slider `0–10 km/h`.
 - **Stop-and-Go Settings:** "Lead Vehicle Departure Alert" toggle (default on).
 - **Diagnostics Settings:** "Auto-Capture Debug Snapshots" toggle (default on, persisted) — auto-captures silent screenshots on `oncoming_lane_suspect`, `oncoming_closing_speed_spike`, and critical alerts (shared 5 s cooldown).
-- **DiagnosticsLogStore:** Persistent daily JSONL logging to `Documents/DriveAssistantLogs/DriveAssistant-yyyy-MM-dd.jsonl` (async append on serial background queue). In-memory ring buffer (5000 events) + `eventPublisher` PassthroughSubject for real-time observers. Export reads today's daily log if in-memory empty. `clear()` deletes all `.jsonl` files **after closing the active `FileHandle`** to prevent fd leaks on deleted inodes.
+- **DiagnosticsLogStore:** Persistent daily JSONL logging to `Documents/DriveAssistantLogs/DriveAssistant-yyyy-MM-dd.jsonl` (async append on serial background queue). In-memory ring buffer (5000 events) + `eventPublisher` PassthroughSubject for real-time observers. Export reads today's daily log if in-memory empty. `clear()` deletes all `.jsonl` files **after closing the active `FileHandle`** to prevent fd leaks on deleted inodes. New APIs: `listDailyLogFiles() -> [DailyLogFileInfo]`, `exportDailyLogURL(for:) -> URL`.
 - **Anomaly event types:** `target_switched_iou`, `oncoming_lane_suspect`, `oncoming_closing_speed_spike`, `ldws_departure_alert`, `ldws_mode_changed`, `ldws_debug`, `overspeed_alert`, `stop_and_go_alert`, `mount_shifted`, `alert_state_changed` (with `state=warning/critical/clear` + `reason=ttc|distance_below_3.5m`), `tsr_yolo_detect`, `tsr_state`.
 
 ---
@@ -260,9 +264,10 @@ xcodebuild test \
   - `TC04`: Stop-and-Go lead vehicle departure sequence
   - `TC05`: Vehicle distance formula & hood offset floor
   - `TC06`: WeatherService Open-Meteo JSON parsing (rain/drizzle/dry/malformed)
-  - `TC07`: SettingsView renders all conditional sections (VI/EN, mount profile, TSR/LDWS toggles)
+  - `TC07`: SettingsView renders all 5 categories, VI/EN toggle, tactile steppers, UIWindow teardown
   - `TC08`: LocationManager indoor stationary, outdoor moving, inaccurate fix isolation
   - `TC09`: DiagnosticsLogStore record/export/clear with FileHandle leak fix + daily-log isolation
+  - `TC09b`: Daily log file browser — listDailyLogFiles() discovers .jsonl with accurate event counts; exportDailyLogURL() wraps into valid ExportPayload JSON; swipe-to-delete verified
   - `TC10`: Speed Camera HUD pill & Settings toggle (pin action, persistence)
   - `TC17`: `PreDriveCheckStatus` all 5 subsystems ready/not ready; background auto-calibration & motion active when `showHorizonGuide == false`; horizon filter stays enabled; `PreDriveSetupView` mounted in `UIHostingController` + `UIWindow` with layer visibility assertions and proper teardown
 - **Speed Camera Tests (`SpeedCameraTests`):** 17 tests covering distance threshold, heading cone (`±35°`), zero-distance bearing fix (`≤ 25 m` uses vehicle course vs camera heading), cooldown, multiple cameras, two-way nil-heading, hybrid payload parsing (versioned OTA + flat array + Overpass), and user-pinned camera persistence & proximity detection.
