@@ -308,61 +308,53 @@ struct SettingsView: View {
                     }
                     .pickerStyle(.segmented)
 
-                    VStack(alignment: .leading, spacing: 8) {
+                    HStack {
                         Text(model.usesVietnamese ? "Hệ số khoảng cách" : "Distance calibration factor")
-                        HStack {
-                            TactileStepper(
-                                value: $model.calibrationFactor,
-                                range: 0.50...2.00,
-                                step: 0.05,
-                                format: "%.2f",
-                                usesVietnamese: model.usesVietnamese
-                            )
-                            Spacer()
-                        }
+                        Spacer()
+                        TactileStepper(
+                            value: $model.calibrationFactor,
+                            range: 0.50...2.00,
+                            step: 0.05,
+                            format: "%.2f",
+                            usesVietnamese: model.usesVietnamese
+                        )
                     }
 
-                    VStack(alignment: .leading, spacing: 8) {
+                    HStack {
                         Text(model.usesVietnamese ? "Độ dài mui xe (m)" : "Hood offset (m)")
-                        HStack {
-                            TactileStepper(
-                                value: $model.hoodOffsetMeters,
-                                range: 0.0...3.0,
-                                step: 0.1,
-                                format: "%.1f m",
-                                usesVietnamese: model.usesVietnamese
-                            )
-                            Spacer()
-                        }
+                        Spacer()
+                        TactileStepper(
+                            value: $model.hoodOffsetMeters,
+                            range: 0.0...3.0,
+                            step: 0.1,
+                            format: "%.1f m",
+                            usesVietnamese: model.usesVietnamese
+                        )
                     }
 
-                    VStack(alignment: .leading, spacing: 8) {
+                    HStack {
                         Text(model.usesVietnamese ? "Độ lệch làn đường" : "Lane center offset")
-                        HStack {
-                            TactileStepper(
-                                value: $model.laneCenterOffsetX,
-                                range: -0.25...0.25,
-                                step: 0.01,
-                                format: "%.2f",
-                                usesVietnamese: model.usesVietnamese
-                            )
-                            Spacer()
-                        }
+                        Spacer()
+                        TactileStepper(
+                            value: $model.laneCenterOffsetX,
+                            range: -0.25...0.25,
+                            step: 0.01,
+                            format: "%.2f",
+                            usesVietnamese: model.usesVietnamese
+                        )
                     }
 
                     if model.distanceRuleMode == .timeHeadway {
-                        VStack(alignment: .leading, spacing: 8) {
+                        HStack {
                             Text(model.usesVietnamese ? "Thời gian an toàn" : "Safe time headway")
-                            HStack {
-                                TactileStepper(
-                                    value: $model.timeHeadway,
-                                    range: 1.5...4.0,
-                                    step: 0.1,
-                                    format: "%.1f s",
-                                    usesVietnamese: model.usesVietnamese
-                                )
-                                Spacer()
-                            }
+                            Spacer()
+                            TactileStepper(
+                                value: $model.timeHeadway,
+                                range: 1.5...4.0,
+                                step: 0.1,
+                                format: "%.1f s",
+                                usesVietnamese: model.usesVietnamese
+                            )
                         }
                     } else {
                         Picker(model.usesVietnamese ? "Điều kiện đường" : "Road condition", selection: $model.roadCondition) {
@@ -439,22 +431,21 @@ struct SettingsView: View {
                     Toggle(model.usesVietnamese ? "Bật LDWS" : "Enable LDWS", isOn: $model.enableLaneDetection)
 
                     if model.enableLaneDetection {
-                        VStack(alignment: .leading, spacing: 8) {
+                        HStack {
                             Text(model.usesVietnamese ? "Ngưỡng tốc độ kích hoạt" : "LDWS activation threshold")
-                            HStack {
-                                TactileStepper(
-                                    value: $model.ldwsMinSpeedKmh,
-                                    range: 40...70,
-                                    step: 5,
-                                    format: "%d km/h",
-                                    usesVietnamese: model.usesVietnamese
-                                )
-                                Spacer()
-                            }
-                            Text(model.usesVietnamese ? "Chỉ cảnh báo khi tốc độ ≥ ngưỡng" : "Only alert when speed ≥ threshold")
-                                .font(.caption)
-                                .foregroundColor(.secondary)
+                            Spacer()
+                            TactileStepper(
+                                value: $model.ldwsMinSpeedKmh,
+                                range: 40...70,
+                                step: 5,
+                                format: "%.0f km/h",
+                                usesVietnamese: model.usesVietnamese
+                            )
                         }
+                        Text(model.usesVietnamese ? "Chỉ cảnh báo khi tốc độ ≥ ngưỡng" : "Only alert when speed ≥ threshold")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
             } label: {
@@ -483,7 +474,6 @@ struct SettingsView: View {
 
                     Toggle(model.usesVietnamese ? "Phản chiếu kính lái (HUD Mirror)" : "Windshield Mirror Mode", isOn: $model.hudMirrorMode)
                     Toggle(model.usesVietnamese ? "HUD đen tiết kiệm" : "Eco Black HUD", isOn: $model.ecoBlackHUD)
-                    Toggle(model.usesVietnamese ? "Hiệu ứng kính" : "Glass effect", isOn: $model.glassHUD)
                     Toggle(model.usesVietnamese ? "Hiển thị đường chân trời" : "Show Horizon Guide", isOn: $model.showHorizonGuide)
                     Toggle(model.usesVietnamese ? "Hiển thị xe ngoài làn" : "Show Out-of-Lane Vehicles", isOn: $model.showOutOfROIVehicles)
                 }

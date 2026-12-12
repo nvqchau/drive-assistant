@@ -2,7 +2,7 @@ import SwiftUI
 import Combine
 
 /// 3-step Pre-Drive Setup Wizard:
-/// Step 1 – Language & Units
+/// Step 1 – Language
 /// Step 2 – Hardware & AI Check
 /// Step 3 – Windshield Mount & Hood Alignment
 struct PreDriveSetupView: View {
@@ -12,7 +12,6 @@ struct PreDriveSetupView: View {
     @State private var checkStatus: PreDriveCheckEvaluator.PreDriveCheckStatus?
     @State private var hardwareStatus: HardwareReadinessEvaluator.HardwareStatus?
     @State private var timer: Timer?
-    @State private var unitsPreference: String = "metric"
     @State private var fcwSensitivity: Double = 0.7
     @State private var ldwSensitivity: Double = 0.6
     @State private var headlightReminderEnabled: Bool = true
@@ -101,28 +100,28 @@ struct PreDriveSetupView: View {
 
     private var navTitle: String {
         switch step {
-        case 0: return model.usesVietnamese ? "1/3 • Ngôn ngữ & Đơn vị" : "1/3 • Language & Units"
+        case 0: return model.usesVietnamese ? "1/3 • Ngôn ngữ" : "1/3 • Language"
         case 1: return model.usesVietnamese ? "2/3 • Phần cứng & AI" : "2/3 • Hardware & AI"
         case 2: return model.usesVietnamese ? "3/3 • Khoảng cách đầu xe" : "3/3 • Camera-to-Bumper"
         default: return ""
         }
     }
 
-    // MARK: - Step 1: Language & Units
+    // MARK: - Step 1: Language
 
     private var languageRegionStep: some View {
         ScrollView {
             VStack(spacing: 20) {
                 // Compact subtitle
                 Text(model.usesVietnamese
-                     ? "Thiết lập cảnh báo giọng nói ADAS, hiển thị giới hạn tốc độ và đơn vị đo."
-                     : "Configure ADAS voice alerts, speed limit display, and units.")
+                     ? "Thiết lập ngôn ngữ hiển thị và cảnh báo giọng nói ADAS."
+                     : "Configure display language and ADAS voice alerts.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 24)
 
-                // Compact GroupBox with segmented pickers
+                // Compact GroupBox with segmented picker
                 GroupBox {
                     VStack(spacing: 14) {
                         Picker(model.usesVietnamese ? "Ngôn ngữ" : "Language", selection: Binding(
@@ -133,13 +132,6 @@ struct PreDriveSetupView: View {
                         )) {
                             Text("Tiếng Việt").tag("vi-VN")
                             Text("English").tag("en-US")
-                        }
-                        .pickerStyle(.segmented)
-                        .padding(.horizontal, 4)
-
-                        Picker(model.usesVietnamese ? "Đơn vị" : "Units", selection: $unitsPreference) {
-                            Text("km/h, m").tag("metric")
-                            Text("mph, ft").tag("imperial")
                         }
                         .pickerStyle(.segmented)
                         .padding(.horizontal, 4)
@@ -356,20 +348,18 @@ struct PreDriveSetupView: View {
     }
 
     private func loadPreferences() {
-        unitsPreference = UserDefaults.standard.string(forKey: "preDriveUnits") ?? "metric"
         fcwSensitivity = UserDefaults.standard.double(forKey: "preDriveFCWSensitivity") == 0 ? 0.7 : UserDefaults.standard.double(forKey: "preDriveFCWSensitivity")
         ldwSensitivity = UserDefaults.standard.double(forKey: "preDriveLDWSensitivity") == 0 ? 0.6 : UserDefaults.standard.double(forKey: "preDriveLDWSensitivity")
         headlightReminderEnabled = UserDefaults.standard.bool(forKey: "preDriveHeadlightReminder")
     }
 
     private func savePreferences() {
-        UserDefaults.standard.set(unitsPreference, forKey: "preDriveUnits")
         UserDefaults.standard.set(fcwSensitivity, forKey: "preDriveFCWSensitivity")
         UserDefaults.standard.set(ldwSensitivity, forKey: "preDriveLDWSensitivity")
         UserDefaults.standard.set(headlightReminderEnabled, forKey: "preDriveHeadlightReminder")
         model.applyPreDrivePreferences(
             language: model.usesVietnamese ? "vi-VN" : "en-US",
-            units: unitsPreference,
+            units: "metric",
             fcwSensitivity: fcwSensitivity,
             ldwSensitivity: ldwSensitivity,
             headlightReminderEnabled: headlightReminderEnabled
