@@ -59,14 +59,16 @@ final class DriveAssistantModel: ObservableObject {
         didSet { UserDefaults.standard.set(roadCondition.rawValue, forKey: "roadCondition") }
     }
     @Published private(set) var detectedRoadCondition: RoadCondition = .dry
-    @Published var timeHeadway: Double = 2.5
+    @Published var timeHeadway: Double = 3.0 {
+        didSet { UserDefaults.standard.set(timeHeadway, forKey: "timeHeadway") }
+    }
     @Published var calibrationFactor: Double = 1.15 {
         didSet { UserDefaults.standard.set(calibrationFactor, forKey: "calibrationFactor") }
     }
     @Published var showOutOfROIVehicles: Bool = true {
         didSet { UserDefaults.standard.set(showOutOfROIVehicles, forKey: "showOutOfROIVehicles") }
     }
-    @Published var hoodOffsetMeters: Double = 1.8 {
+    @Published var hoodOffsetMeters: Double = 1.6 {
         didSet { UserDefaults.standard.set(hoodOffsetMeters, forKey: "hoodOffsetMeters") }
     }
     @Published var laneCenterOffsetX: Double = 0.02 {
@@ -313,8 +315,9 @@ final class DriveAssistantModel: ObservableObject {
         distanceRuleMode = DistanceRuleMode(rawValue: defaults.string(forKey: "distanceRuleMode") ?? "") ?? .vnLaw
         roadCondition = RoadCondition(rawValue: defaults.string(forKey: "roadCondition") ?? "") ?? .dry
         calibrationFactor = defaults.object(forKey: "calibrationFactor") as? Double ?? 1.15
+        timeHeadway = defaults.object(forKey: "timeHeadway") as? Double ?? 3.0
         showOutOfROIVehicles = defaults.object(forKey: "showOutOfROIVehicles") as? Bool ?? true
-        hoodOffsetMeters = defaults.object(forKey: "hoodOffsetMeters") as? Double ?? 1.8
+        hoodOffsetMeters = defaults.object(forKey: "hoodOffsetMeters") as? Double ?? 1.6
         laneCenterOffsetX = defaults.object(forKey: "laneCenterOffsetX") as? Double ?? 0.02
         showHorizonGuide = defaults.object(forKey: "showHorizonGuide") as? Bool ?? false
         enableLaneDetection = defaults.object(forKey: "enableLaneDetection") as? Bool ?? true
@@ -1273,11 +1276,8 @@ final class DriveAssistantModel: ObservableObject {
     ) {
         usesVietnamese = (language == "vi-VN")
         // units: metric/imperial - could add a published property if needed
-        // For now, adjust sensitivity thresholds based on preference
-        // FCW sensitivity: map 0.3-1.0 to timeHeadway 1.5-3.0
-        timeHeadway = 1.5 + (1.0 - fcwSensitivity) * 1.5
-        // LDW sensitivity: map 0.3-1.0 to ldwsMinSpeedKmh 30-60
-        ldwsMinSpeedKmh = 30.0 + (1.0 - ldwSensitivity) * 30.0
+        // Preserve default calibration & safety parameters (do NOT overwrite with sensitivity sliders)
+        // timeHeadway = 3.0 (default), ldwsMinSpeedKmh = 50.0 (default)
         self.headlightReminderEnabled = headlightReminderEnabled
     }
 

@@ -228,22 +228,22 @@ final class BusinessLogicCoverageTests: XCTestCase {
         // with minimum floor 0.5m
 
         let calibrationFactor = 1.40
-        let hoodOffset = 1.8
+        let hoodOffset = 1.6
 
-        // Car: realWidth = 1.8m, boxWidth = 0.1 -> distance = (1.8 * 1.4) / 0.1 - 1.8 = 25.2 - 1.8 = 23.4
+        // Car: realWidth = 1.8m, boxWidth = 0.1 -> distance = (1.8 * 1.4) / 0.1 - 1.6 = 25.2 - 1.6 = 23.6
         let carDistance = (1.8 * calibrationFactor) / 0.1 - hoodOffset
-        XCTAssertEqual(carDistance, 23.4, accuracy: 0.01, "Car distance formula")
+        XCTAssertEqual(carDistance, 23.6, accuracy: 0.01, "Car distance formula")
 
-        // Truck/Bus: realWidth = 2.5m, boxWidth = 0.1 -> distance = (2.5 * 1.4) / 0.1 - 1.8 = 35.0 - 1.8 = 33.2
+        // Truck/Bus: realWidth = 2.5m, boxWidth = 0.1 -> distance = (2.5 * 1.4) / 0.1 - 1.6 = 35.0 - 1.6 = 33.4
         let truckDistance = (2.5 * calibrationFactor) / 0.1 - hoodOffset
-        XCTAssertEqual(truckDistance, 33.2, accuracy: 0.01, "Truck/Bus distance formula")
+        XCTAssertEqual(truckDistance, 33.4, accuracy: 0.01, "Truck/Bus distance formula")
 
-        // Motorcycle: realWidth = 0.75m, boxWidth = 0.1 -> distance = (0.75 * 1.4) / 0.1 - 1.8 = 10.5 - 1.8 = 8.7
+        // Motorcycle: realWidth = 0.75m, boxWidth = 0.1 -> distance = (0.75 * 1.4) / 0.1 - 1.6 = 10.5 - 1.6 = 8.9
         let motoDistance = (0.75 * calibrationFactor) / 0.1 - hoodOffset
-        XCTAssertEqual(motoDistance, 8.7, accuracy: 0.01, "Motorcycle distance formula")
+        XCTAssertEqual(motoDistance, 8.9, accuracy: 0.01, "Motorcycle distance formula")
 
         // Minimum floor 0.5m: very wide box (close vehicle) should not go below 0.5
-        let closeCarDistance = (1.8 * calibrationFactor) / 0.9 - hoodOffset  // ~2.8 - 1.8 = 1.0
+        let closeCarDistance = (1.8 * calibrationFactor) / 0.9 - hoodOffset  // ~2.8 - 1.6 = 1.2
         XCTAssertGreaterThanOrEqual(closeCarDistance, 0.5, "Distance floor 0.5m")
 
         // Verify the formula matches CameraManager.handle() implementation
