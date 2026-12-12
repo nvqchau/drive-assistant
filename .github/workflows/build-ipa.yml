@@ -82,7 +82,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: DriveAssistant-Release-IPA
-          path: DriveAssistant-Release.ipa
+          path: DriveAssistant-${{ steps.version.outputs.APP_VERSION }}.ipa
           retention-days: 7
 
       - name: Update Coverage Badge JSON
