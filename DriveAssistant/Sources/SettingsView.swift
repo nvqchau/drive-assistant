@@ -67,29 +67,57 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        GeometryReader { geometry in
-            let isLandscape = geometry.size.width > geometry.size.height
-            let sidebarWidth: CGFloat = isLandscape ? 235 : 0
+        NavigationStack {
+            GeometryReader { geometry in
+                let isLandscape = geometry.size.width > geometry.size.height
+                let sidebarWidth: CGFloat = isLandscape ? 235 : 0
 
-            HStack(spacing: 0) {
-                // Left Sidebar - Only in landscape
-                if isLandscape {
-                    sidebarView
-                        .frame(width: sidebarWidth)
+                VStack(spacing: 0) {
+                    // Portrait: Horizontal scrolling category pill bar
+                    if !isLandscape {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(SettingsCategory.allCases) { category in
+                                    CategoryPill(
+                                        category: category,
+                                        isSelected: selectedCategory == category,
+                                        usesVietnamese: model.usesVietnamese
+                                    ) {
+                                        withAnimation(.easeInOut(duration: 0.2)) {
+                                            selectedCategory = category
+                                        }
+                                    }
+                                }
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                        }
                         .background(Color(.systemGroupedBackground))
-                }
+                    }
 
-                // Right Detail Pane
-                detailView
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Color(.systemGroupedBackground))
+                    // Main content area
+                    HStack(spacing: 0) {
+                        // Left Sidebar - Only in landscape
+                        if isLandscape {
+                            sidebarView
+                                .frame(width: sidebarWidth)
+                                .background(Color(.systemGroupedBackground))
+                        }
+
+                        // Right Detail Pane
+                        detailView
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(Color(.systemGroupedBackground))
+                    }
+                }
             }
-        }
-        .navigationTitle(model.usesVietnamese ? "Cài đặt nhanh" : "Quick Settings")
-        .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
-                Button(model.usesVietnamese ? "Xong" : "Done") {
-                    model.isSettingsPresented = false
+            .navigationTitle(model.usesVietnamese ? "Cài đặt nhanh" : "Quick Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button(model.usesVietnamese ? "Xong" : "Done") {
+                        model.isSettingsPresented = false
+                    }
                 }
             }
         }
@@ -664,6 +692,37 @@ struct SettingsView: View {
 }
 
 // MARK: - Supporting Views
+
+private struct CategoryPill: View {
+    let category: SettingsView.SettingsCategory
+    let isSelected: Bool
+    let usesVietnamese: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: category.icon)
+                    .font(.system(size: 13, weight: .medium))
+                Text(usesVietnamese ? category.vietnameseTitle : category.title)
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(isSelected ? .white : .primary)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(
+                Capsule()
+                    .fill(isSelected ? category.color : Color(.secondarySystemGroupedBackground))
+            )
+            .overlay(
+                Capsule()
+                    .stroke(isSelected ? Color.clear : category.color.opacity(0.3), lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+}
 
 private struct CategoryRow: View {
     let category: SettingsView.SettingsCategory
