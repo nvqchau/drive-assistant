@@ -69,8 +69,9 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
     private var visionModel: VNCoreMLModel?
     private var isConfigured = false
     private var lastInference = CACurrentMediaTime()
-    private let fairInferenceInterval = 1.0 / 6.0
-    private let seriousInferenceInterval = 1.0 / 3.0
+    private let fairInferenceInterval = 1.0 / 6.5
+    private let seriousInferenceInterval = 1.0 / 5.0
+    private let criticalInferenceInterval = 1.0 / 2.5
     private var baselineInferenceFPS = 10.0
     private var warmupFrameCount = 0
     private var warmupTotalDuration: TimeInterval = 0
@@ -534,13 +535,17 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         frameLock.unlock()
 
         let thermal = thermalStateForInference()
-        // LaneDetector: run at full rate on nominal/fair, every 4th frame (~3.7 FPS) on serious, pause only on critical
+        // LaneDetector: run at ~10 FPS nominal, ~6.5 FPS fair, ~5 FPS serious, ~2.5 FPS critical (on 15 FPS capture)
         if thermal != .critical {
             let runLaneDetector: Bool
             switch thermal {
             case .serious:
-                runLaneDetector = (frameCount % 4 == 0)  // ~3.7 FPS at 15 FPS capture
-            default:
+                runLaneDetector = (frameCount % 3 == 0)  // ~5 FPS at 15 FPS capture
+            case .fair:
+                runLaneDetector = (frameCount % 2 == 0)  // ~7.5 FPS at 15 FPS capture
+            case .nominal:
+                runLaneDetector = true  // ~15 FPS at 15 FPS capture
+            @unknown default:
                 runLaneDetector = true
             }
             if runLaneDetector {
@@ -599,11 +604,9 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         frameCount += 1
         recordPerformanceIfNeeded()
         let thermalState = thermalStateForInference()
-        if thermalState == .critical {
-            return
-        }
         let now = CACurrentMediaTime()
-        guard let interval = inferenceInterval(for: thermalState), now - lastInference >= interval, let visionModel else { return }
+        let interval = inferenceInterval(for: thermalState)
+        guard now - lastInference >= interval, let visionModel else { return }
         guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else {
             logger.error("Capture frame has no pixel buffer")
             return
@@ -633,19 +636,10 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
             sampleCameraBrightness(sampleBuffer: sampleBuffer)
         }
 
-        // Feed frame to lane detector: full rate on nominal/fair, every 4th frame (~3.7 FPS) on serious, pause only on critical
+        // Feed frame to lane detector: runs on every inference (inference already throttled to ~10/6.5/5/2.5 FPS by thermal state)
         let thermal = thermalStateForInference()
         if thermal != .critical {
-            let runLaneDetector: Bool
-            switch thermal {
-            case .serious:
-                runLaneDetector = (inferenceCount % 4 == 0)  // ~3.7 FPS at ~15 FPS inference
-            default:
-                runLaneDetector = (inferenceCount % 2 == 0)  // every 2nd frame on nominal/fair
-            }
-            if runLaneDetector {
-                laneDetector?.processFrame(pixelBuffer: pixelBuffer, speedKMPH: currentSpeedKMPH, yawRateRadPerSec: currentYawRateRadPerSec)
-            }
+            laneDetector?.processFrame(pixelBuffer: pixelBuffer, speedKMPH: currentSpeedKMPH, yawRateRadPerSec: currentYawRateRadPerSec)
         }
 
         autoreleasepool {
@@ -752,10 +746,10 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         logger.info("Vision warm-up complete: average latency \(averageMilliseconds, privacy: .public) ms, baseline \(self.baselineInferenceFPS, privacy: .public) FPS")
     }
 
-    private func inferenceInterval(for state: ProcessInfo.ThermalState) -> TimeInterval? {
+    private func inferenceInterval(for state: ProcessInfo.ThermalState) -> TimeInterval {
         switch state {
         case .critical:
-            return nil
+            return criticalInferenceInterval
         case .serious:
             return seriousInferenceInterval
         case .fair:

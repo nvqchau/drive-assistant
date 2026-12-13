@@ -41,9 +41,11 @@ final class TrafficSignDetector: ObservableObject {
     }
 
     // MARK: - Configuration
-    private var processInterval: TimeInterval = 0.15  // ~6.6 Hz guard (adjusted by thermal state)
-    private let baseProcessInterval: TimeInterval = 0.15
-    private let thermalProcessInterval: TimeInterval = 0.5  // fallback when thermal >= .fair
+    private var processInterval: TimeInterval = 0.1  // ~10 Hz nominal, adjusted by thermal state
+    private let nominalProcessInterval: TimeInterval = 0.1     // ~10 FPS
+    private let fairProcessInterval: TimeInterval = 1.0 / 6.5  // ~6.5 FPS
+    private let seriousProcessInterval: TimeInterval = 1.0 / 5.0  // ~5 FPS
+    private let criticalProcessInterval: TimeInterval = 1.0 / 2.5 // ~2.5 FPS
     private let requiredConsecutiveMatches = 2
     private let confidenceThreshold: Float = 0.38
     private let minBoxWidth: CGFloat = 0.018
@@ -160,7 +162,7 @@ final class TrafficSignDetector: ObservableObject {
     }
 
     /// Called from CameraManager with shared unified model observations.
-    /// Runs on background queue, throttled by thermal state (4 Hz nominal, 2 Hz on .fair/.serious).
+    /// Runs on background queue, throttled by thermal state (~10 Hz nominal, ~6.5 Hz fair, ~5 Hz serious, ~2.5 Hz critical).
     func processObservations(_ observations: [VNRecognizedObjectObservation], pixelBuffer: CVPixelBuffer, orientation: CGImagePropertyOrientation) {
         stateLock.lock()
         let processing = internalIsProcessing
@@ -540,6 +542,19 @@ final class TrafficSignDetector: ObservableObject {
     func setThermalState(_ state: ProcessInfo.ThermalState) {
         stateLock.lock()
         internalThermalState = state
+        // Update TSR process interval based on thermal state: ~10 FPS nominal, ~6.5 FPS fair, ~5 FPS serious, ~2.5 FPS critical
+        switch state {
+        case .critical:
+            processInterval = criticalProcessInterval
+        case .serious:
+            processInterval = seriousProcessInterval
+        case .fair:
+            processInterval = fairProcessInterval
+        case .nominal:
+            processInterval = nominalProcessInterval
+        @unknown default:
+            processInterval = nominalProcessInterval
+        }
         stateLock.unlock()
     }
 
