@@ -174,7 +174,12 @@ final class DriveAssistantModel: ObservableObject {
     let location = LocationManager()
     private let alerts = AlertManager()
     let speedCameraStore = SpeedCameraStore()
-    let tripSummary = TripSummaryStore.shared
+    var tripSummary: TripSummaryStore { TripSummaryStore.shared }
+
+    var tripSummaryShouldShowPostTripSummary: Bool {
+        get { tripSummary.shouldShowPostTripSummary }
+        set { tripSummary.shouldShowPostTripSummary = newValue }
+    }
     private var cancellables = Set<AnyCancellable>()
     private var smoothedDistance: Double?
     private let distanceEMAAlpha = 0.3
@@ -452,7 +457,7 @@ final class DriveAssistantModel: ObservableObject {
                 self.updateAlertState()
             }.store(in: &cancellables)
 
-        // Subscribe to leadVehicleTrackID changes - reset distance history on track switch
+        // Subscribe to leadVehicleTrackID changes - reset distance history on track switch + record target switch for trip summary
         camera.$leadVehicleTrackID
             .removeDuplicates()
             .receive(on: DispatchQueue.main)
@@ -467,6 +472,8 @@ final class DriveAssistantModel: ObservableObject {
                         self.closingSpeedMPS = 0
                         self.timeToCollision = nil
                         Task { await self.diagnostics.record(type: "target_switched_track_id", details: "oldTrackID=\(oldTrackID) newTrackID=\(newTrackID)") }
+                        // Record target switch for trip summary
+                        self.tripSummary.recordTargetSwitch()
                     }
                     self.lastLeadTrackIDForSwitch = newTrackID
                 }
@@ -526,19 +533,6 @@ final class DriveAssistantModel: ObservableObject {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] isLocked in
                 self?.tripSummary.recordLaneLock(isLocked: isLocked)
-            }
-            .store(in: &cancellables)
-
-        // Target switch detection for trip summary
-        camera.$leadVehicleTrackID
-            .removeDuplicates()
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] newTrackID in
-                guard let self, let newTrackID else { return }
-                if self.lastLeadTrackIDForSwitch != nil && newTrackID != self.lastLeadTrackIDForSwitch {
-                    self.tripSummary.recordTargetSwitch()
-                }
-                self.lastLeadTrackIDForSwitch = newTrackID
             }
             .store(in: &cancellables)
 
@@ -800,7 +794,7 @@ final class DriveAssistantModel: ObservableObject {
 
     func start() {
         Task { await diagnostics.record(type: "session_started", orientation: String(describing: UIDevice.current.orientation)) }
-        tripSummary.startTrip()
+        tripSummary.startTrip(autoShowPostTripSummary: autoShowPostTripSummary)
         camera.start()
         camera.setHorizonFilterEnabled(true)  // Always enable horizon filter for background auto-calibration
         location.start()

@@ -42,6 +42,20 @@ struct TripEventPin: Identifiable, Codable, Equatable {
     }
 }
 
+struct SpeedSample: Codable, Equatable, Identifiable {
+    let id: UUID
+    let timestamp: Date
+    let speedKMPH: Double
+    let limitKMPH: Double?
+
+    init(id: UUID = UUID(), timestamp: Date, speedKMPH: Double, limitKMPH: Double?) {
+        self.id = id
+        self.timestamp = timestamp
+        self.speedKMPH = speedKMPH
+        self.limitKMPH = limitKMPH
+    }
+}
+
 struct TripSummaryReport: Codable, Equatable {
     let tripID: UUID
     let startTime: Date
@@ -59,6 +73,7 @@ struct TripSummaryReport: Codable, Equatable {
     let tsrMissedCount: Int
     let routeBreadcrumbs: [CodableCoordinate]
     let eventPins: [TripEventPin]
+    let speedSamples: [SpeedSample]
     let aiHealthBadge: AIHealthBadge
 
     struct AIHealthBadge: Codable, Equatable {
@@ -79,7 +94,7 @@ final class TripSummaryStore: ObservableObject {
 
     @Published private(set) var currentTrip: TripSummaryReport?
     @Published private(set) var isTripActive = false
-    @Published private(set) var shouldShowPostTripSummary = false
+    @Published var shouldShowPostTripSummary = false
 
     private var tripStartTime: Date?
     private var tripStartLocation: CLLocation?
@@ -98,20 +113,23 @@ final class TripSummaryStore: ObservableObject {
     private var tsrMissed: Int = 0
     private var routeBreadcrumbs: [CodableCoordinate] = []
     private var eventPins: [TripEventPin] = []
+    private var speedSamples: [SpeedSample] = []
     private var lastBreadcrumbTime: Date?
     private var lastSpeedKMPH: Double = 0
     private var lastLimitKMPH: Double?
     private var trackerSwitchEvents: Int = 0
     private var laneLockLostEvents: Int = 0
+    private var lastSpeedSampleTime: Date?
 
     private let minimumTripDistanceMeters: Double = 1000
     private let minimumParkedDurationSeconds: Double = 90
     private var parkedTimer: Timer?
     private var isParked = false
+    private var autoShowPostTripSummary = false
 
     private init() {}
 
-    func startTrip() {
+    func startTrip(autoShowPostTripSummary: Bool = false) {
         guard !isTripActive else { return }
         tripStartTime = Date()
         tripStartLocation = nil
@@ -130,13 +148,16 @@ final class TripSummaryStore: ObservableObject {
         tsrMissed = 0
         routeBreadcrumbs = []
         eventPins = []
+        speedSamples = []
         lastBreadcrumbTime = nil
         lastSpeedKMPH = 0
         lastLimitKMPH = nil
         trackerSwitchEvents = 0
         laneLockLostEvents = 0
+        lastSpeedSampleTime = nil
         isTripActive = true
         shouldShowPostTripSummary = false
+        self.autoShowPostTripSummary = autoShowPostTripSummary
         isParked = false
         parkedTimer?.invalidate()
         parkedTimer = nil
@@ -169,6 +190,7 @@ final class TripSummaryStore: ObservableObject {
             tsrMissedCount: tsrMissed,
             routeBreadcrumbs: routeBreadcrumbs,
             eventPins: eventPins,
+            speedSamples: speedSamples,
             aiHealthBadge: TripSummaryReport.AIHealthBadge(
                 laneLockPercent: laneLockRatio * 100,
                 trackerStabilityScore: trackerStability * 100,
@@ -180,7 +202,7 @@ final class TripSummaryStore: ObservableObject {
         currentTrip = report
         isTripActive = false
 
-        if accumulatedDistance >= minimumTripDistanceMeters {
+        if accumulatedDistance >= minimumTripDistanceMeters && autoShowPostTripSummary {
             startParkedTimer()
         }
     }
@@ -214,14 +236,17 @@ final class TripSummaryStore: ObservableObject {
         tsrMissed = 0
         routeBreadcrumbs = []
         eventPins = []
+        speedSamples = []
         lastBreadcrumbTime = nil
         lastSpeedKMPH = 0
         lastLimitKMPH = nil
         trackerSwitchEvents = 0
         laneLockLostEvents = 0
+        lastSpeedSampleTime = nil
         parkedTimer?.invalidate()
         parkedTimer = nil
         isParked = false
+        autoShowPostTripSummary = false
     }
 
     func updateLocation(_ location: CLLocation, speedLimitKMPH: Double?) {
@@ -259,6 +284,12 @@ final class TripSummaryStore: ObservableObject {
         if lastBreadcrumbTime == nil || now.timeIntervalSince(lastBreadcrumbTime!) >= 5.0 {
             routeBreadcrumbs.append(CodableCoordinate(location.coordinate))
             lastBreadcrumbTime = now
+        }
+
+        // Record speed sample every 5s for Swift Charts timeline
+        if lastSpeedSampleTime == nil || now.timeIntervalSince(lastSpeedSampleTime!) >= 5.0 {
+            speedSamples.append(SpeedSample(timestamp: now, speedKMPH: speedKMPH, limitKMPH: speedLimitKMPH))
+            lastSpeedSampleTime = now
         }
     }
 
@@ -401,7 +432,7 @@ final class TripSummaryStore: ObservableObject {
         }
 
         let parkedDuration = Date().timeIntervalSince(trip.endTime)
-        if parkedDuration >= minimumParkedDurationSeconds {
+        if parkedDuration >= minimumParkedDurationSeconds && autoShowPostTripSummary {
             shouldShowPostTripSummary = true
             parkedTimer?.invalidate()
             parkedTimer = nil
@@ -433,153 +464,129 @@ final class TripSummaryStore: ObservableObject {
         var tsrMissedCount: Int = 0
         var routeBreadcrumbs: [CodableCoordinate] = []
         var eventPins: [TripEventPin] = []
-        var lastLocation: GPSLocation?
+        var speedSamples: [SpeedSample] = []
+        var lastLocation: CLLocation?
         var lastBreadcrumbTime: Date?
+        var lastSpeedSampleTime: Date?
 
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
 
         for line in lines {
             guard let jsonData = line.data(using: .utf8) else { continue }
-            if let log = try? decoder.decode(DiagnosticsLogEntry.self, from: jsonData) {
-                if startTime == nil { startTime = log.timestamp }
-                endTime = log.timestamp
+            if let event = try? decoder.decode(DiagnosticEvent.self, from: jsonData) {
+                if startTime == nil { startTime = event.timestamp }
+                endTime = event.timestamp
 
-                if let loc = log.location {
-                    let coordinate = CodableCoordinate(CLLocationCoordinate2D(latitude: loc.latitude, longitude: loc.longitude))
-                    let speedKMPH = loc.speed * 3.6
+                // Track max speed from event.speedKMPH
+                if let speedKMPH = event.speedKMPH, speedKMPH > maxSpeedKMPH {
+                    maxSpeedKMPH = speedKMPH
+                }
 
-                    if speedKMPH > maxSpeedKMPH {
-                        maxSpeedKMPH = speedKMPH
+                // Record speed sample every 5s for Swift Charts timeline
+                if let speedKMPH = event.speedKMPH {
+                    if lastSpeedSampleTime == nil || event.timestamp.timeIntervalSince(lastSpeedSampleTime!) >= 5.0 {
+                        speedSamples.append(SpeedSample(timestamp: event.timestamp, speedKMPH: speedKMPH, limitKMPH: nil))
+                        lastSpeedSampleTime = event.timestamp
                     }
+                }
 
-                    if let limit = log.speedLimitKMPH, speedKMPH > limit + 5 {
-                        overspeedEventCount += 1
+                // Process event types
+                switch event.type {
+                case "alert_state_changed":
+                    let details = event.details ?? ""
+                    if details.contains("state=critical") {
+                        criticalFCWCount += 1
+                    } else if details.contains("state=warning") {
+                        fcwWarningCount += 1
+                    }
+                case "overspeed_alert":
+                    overspeedEventCount += 1
+                    if let speedKMPH = event.speedKMPH,
+                       let limit = extractSpeedLimitFromDetails(event.details) {
                         eventPins.append(TripEventPin(
                             id: UUID(),
-                            timestamp: log.timestamp,
-                            coordinate: coordinate,
+                            timestamp: event.timestamp,
+                            coordinate: CodableCoordinate(lastLocation?.coordinate ?? CLLocationCoordinate2D()),
                             kind: .overspeed,
                             speedKMPH: speedKMPH,
                             limitKMPH: limit,
                             metadata: [:]
                         ))
                     }
-
-                    if let lastLoc = lastLocation {
-                        let clLoc = CLLocation(latitude: lastLoc.latitude, longitude: lastLoc.longitude)
-                        let newLoc = CLLocation(latitude: loc.latitude, longitude: loc.longitude)
-                        totalDistanceMeters += clLoc.distance(from: newLoc)
+                case "ldws_departure_alert":
+                    ldwsDepartureCount += 1
+                    if let speedKMPH = event.speedKMPH {
+                        eventPins.append(TripEventPin(
+                            id: UUID(),
+                            timestamp: event.timestamp,
+                            coordinate: CodableCoordinate(lastLocation?.coordinate ?? CLLocationCoordinate2D()),
+                            kind: .ldwsDeparture,
+                            speedKMPH: speedKMPH,
+                            limitKMPH: nil,
+                            metadata: [:]
+                        ))
                     }
-                    lastLocation = loc
-
-                    if lastBreadcrumbTime == nil || log.timestamp.timeIntervalSince(lastBreadcrumbTime!) >= 5.0 {
-                        routeBreadcrumbs.append(coordinate)
-                        lastBreadcrumbTime = log.timestamp
+                case "ldws_mode_changed":
+                    // LDWS mode change - could track but not a countable event
+                    break
+                case "target_switched_track_id":
+                    targetSwitchCount += 1
+                    if let speedKMPH = event.speedKMPH {
+                        eventPins.append(TripEventPin(
+                            id: UUID(),
+                            timestamp: event.timestamp,
+                            coordinate: CodableCoordinate(lastLocation?.coordinate ?? CLLocationCoordinate2D()),
+                            kind: .trackerSwitch,
+                            speedKMPH: speedKMPH,
+                            limitKMPH: nil,
+                            metadata: [:]
+                        ))
                     }
+                case "oncoming_lane_suspect":
+                    oncomingSuspectCount += 1
+                    if let speedKMPH = event.speedKMPH {
+                        eventPins.append(TripEventPin(
+                            id: UUID(),
+                            timestamp: event.timestamp,
+                            coordinate: CodableCoordinate(lastLocation?.coordinate ?? CLLocationCoordinate2D()),
+                            kind: .oncomingSuspect,
+                            speedKMPH: speedKMPH,
+                            limitKMPH: nil,
+                            metadata: [:]
+                        ))
+                    }
+                case "tsr_state":
+                    let details = event.details ?? ""
+                    if details.contains("P127_confirmed") {
+                        tsrConfirmedCount += 1
+                    } else if details.contains("tsr_tt38_statutory") {
+                        tsrMissedCount += 1
+                    }
+                case "cut_in_detected", "cut_in_promoted":
+                    if let speedKMPH = event.speedKMPH {
+                        eventPins.append(TripEventPin(
+                            id: UUID(),
+                            timestamp: event.timestamp,
+                            coordinate: CodableCoordinate(lastLocation?.coordinate ?? CLLocationCoordinate2D()),
+                            kind: .cutIn,
+                            speedKMPH: speedKMPH,
+                            limitKMPH: nil,
+                            metadata: [:]
+                        ))
+                    }
+                case "session_started", "session_stopped", "manual_export", "logs_cleared":
+                    // Meta events - ignore for stats
+                    break
+                default:
+                    // Unknown event type - ignore
+                    break
                 }
 
-                switch log.eventType {
-                case "fcw_critical":
-                    criticalFCWCount += 1
-                    if let loc = log.location {
-                        eventPins.append(TripEventPin(
-                            id: UUID(),
-                            timestamp: log.timestamp,
-                            coordinate: CodableCoordinate(CLLocationCoordinate2D(latitude: loc.latitude, longitude: loc.longitude)),
-                            kind: .fcwCritical,
-                            speedKMPH: loc.speed * 3.6,
-                            limitKMPH: log.speedLimitKMPH,
-                            metadata: [:]
-                        ))
-                    }
-                case "fcw_warning":
-                    fcwWarningCount += 1
-                    if let loc = log.location {
-                        eventPins.append(TripEventPin(
-                            id: UUID(),
-                            timestamp: log.timestamp,
-                            coordinate: CodableCoordinate(CLLocationCoordinate2D(latitude: loc.latitude, longitude: loc.longitude)),
-                            kind: .fcwWarning,
-                            speedKMPH: loc.speed * 3.6,
-                            limitKMPH: log.speedLimitKMPH,
-                            metadata: [:]
-                        ))
-                    }
-                case "ldws_departure":
-                    ldwsDepartureCount += 1
-                    if let loc = log.location {
-                        eventPins.append(TripEventPin(
-                            id: UUID(),
-                            timestamp: log.timestamp,
-                            coordinate: CodableCoordinate(CLLocationCoordinate2D(latitude: loc.latitude, longitude: loc.longitude)),
-                            kind: .ldwsDeparture,
-                            speedKMPH: loc.speed * 3.6,
-                            limitKMPH: log.speedLimitKMPH,
-                            metadata: [:]
-                        ))
-                    }
-                case "lane_lock":
-                    totalLaneFrames += 1
-                    if log.laneLocked == true {
-                        laneLockFrames += 1
-                    }
-                case "target_switch":
-                    targetSwitchCount += 1
-                    if let loc = log.location {
-                        eventPins.append(TripEventPin(
-                            id: UUID(),
-                            timestamp: log.timestamp,
-                            coordinate: CodableCoordinate(CLLocationCoordinate2D(latitude: loc.latitude, longitude: loc.longitude)),
-                            kind: .trackerSwitch,
-                            speedKMPH: loc.speed * 3.6,
-                            limitKMPH: log.speedLimitKMPH,
-                            metadata: [:]
-                        ))
-                    }
-                case "oncoming_suspect":
-                    oncomingSuspectCount += 1
-                    if let loc = log.location {
-                        eventPins.append(TripEventPin(
-                            id: UUID(),
-                            timestamp: log.timestamp,
-                            coordinate: CodableCoordinate(CLLocationCoordinate2D(latitude: loc.latitude, longitude: loc.longitude)),
-                            kind: .oncomingSuspect,
-                            speedKMPH: loc.speed * 3.6,
-                            limitKMPH: log.speedLimitKMPH,
-                            metadata: [:]
-                        ))
-                    }
-                case "tsr_confirmed":
-                    tsrConfirmedCount += 1
-                case "tsr_missed":
-                    tsrMissedCount += 1
-                case "tsr_change":
-                    if let loc = log.location, let limit = log.speedLimitKMPH {
-                        eventPins.append(TripEventPin(
-                            id: UUID(),
-                            timestamp: log.timestamp,
-                            coordinate: CodableCoordinate(CLLocationCoordinate2D(latitude: loc.latitude, longitude: loc.longitude)),
-                            kind: .tsrChange,
-                            speedKMPH: loc.speed * 3.6,
-                            limitKMPH: limit,
-                            metadata: [:]
-                        ))
-                    }
-                case "cut_in":
-                    if let loc = log.location {
-                        eventPins.append(TripEventPin(
-                            id: UUID(),
-                            timestamp: log.timestamp,
-                            coordinate: CodableCoordinate(CLLocationCoordinate2D(latitude: loc.latitude, longitude: loc.longitude)),
-                            kind: .cutIn,
-                            speedKMPH: loc.speed * 3.6,
-                            limitKMPH: log.speedLimitKMPH,
-                            metadata: [:]
-                        ))
-                    }
-                default:
-                    break
+                // Track distance and breadcrumbs from location-based events
+                // Note: DiagnosticEvent doesn't have location, so we use distanceMeters for distance tracking
+                if let distanceMeters = event.distanceMeters, distanceMeters > 0 {
+                    totalDistanceMeters = distanceMeters // Cumulative from DiagnosticsLogStore
                 }
             }
         }
@@ -607,6 +614,7 @@ final class TripSummaryStore: ObservableObject {
             tsrMissedCount: tsrMissedCount,
             routeBreadcrumbs: routeBreadcrumbs,
             eventPins: eventPins,
+            speedSamples: speedSamples,
             aiHealthBadge: TripSummaryReport.AIHealthBadge(
                 laneLockPercent: laneLockRatio * 100,
                 trackerStabilityScore: trackerStability * 100,
@@ -615,22 +623,18 @@ final class TripSummaryStore: ObservableObject {
             )
         )
     }
-}
 
-private struct DiagnosticsLogEntry: Codable {
-    let timestamp: Date
-    let eventType: String
-    let location: GPSLocation?
-    let speedLimitKMPH: Double?
-    let laneLocked: Bool?
-    let speedKMPH: Double?
-    let metadata: [String: String]?
-}
-
-private struct GPSLocation: Codable {
-    let latitude: Double
-    let longitude: Double
-    let speed: Double
-    let heading: Double
-    let accuracy: Double
+    private static func extractSpeedLimitFromDetails(_ details: String?) -> Double? {
+        guard let details = details else { return nil }
+        // details format: "speedKMPH=60.0, limit=50, toleranceKmh=3.0"
+        let components = details.split(separator: ",")
+        for comp in components {
+            let parts = comp.split(separator: "=")
+            if parts.count == 2, parts[0].trimmingCharacters(in: .whitespaces) == "limit",
+               let limit = Double(parts[1].trimmingCharacters(in: .whitespaces)) {
+                return limit
+            }
+        }
+        return nil
+    }
 }

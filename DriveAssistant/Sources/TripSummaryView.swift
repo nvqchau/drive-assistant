@@ -168,33 +168,34 @@ struct TripSummaryView: View {
             Text("Tốc độ vs Giới hạn")
                 .font(.headline)
             Chart {
-                ForEach(speedDataPoints) { point in
+                ForEach(report.speedSamples) { sample in
                     LineMark(
-                        x: .value("Thời gian", point.timestamp),
-                        y: .value("Tốc độ", point.speedKMPH)
+                        x: .value("Thời gian", sample.timestamp),
+                        y: .value("Tốc độ", sample.speedKMPH)
                     )
                     .foregroundStyle(Color.blue)
                     .interpolationMethod(.catmullRom)
 
-                    if let limit = point.limitKMPH {
+                    if let limit = sample.limitKMPH {
                         LineMark(
-                            x: .value("Thời gian", point.timestamp),
+                            x: .value("Thời gian", sample.timestamp),
                             y: .value("Giới hạn", limit)
                         )
                         .foregroundStyle(Color.red.opacity(0.7))
                         .lineStyle(StrokeStyle(lineWidth: 1, dash: [5, 5]))
                         .interpolationMethod(.catmullRom)
                     }
+                }
 
-                    if point.isOverspeed {
-                        PointMark(
-                            x: .value("Thời gian", point.timestamp),
-                            y: .value("Tốc độ", point.speedKMPH)
-                        )
-                        .foregroundStyle(Color.red)
-                        .symbolSize(40)
-                        .symbol(.circle)
-                    }
+                // Overspeed markers from event pins
+                ForEach(report.eventPins.filter { $0.kind == .overspeed }) { pin in
+                    PointMark(
+                        x: .value("Thời gian", pin.timestamp),
+                        y: .value("Tốc độ", pin.speedKMPH)
+                    )
+                    .foregroundStyle(Color.red)
+                    .symbolSize(40)
+                    .symbol(.circle)
                 }
             }
             .frame(height: 200)
@@ -233,41 +234,6 @@ struct TripSummaryView: View {
         }
         .padding()
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
-    }
-
-    private var speedDataPoints: [SpeedDataPoint] {
-        var points: [SpeedDataPoint] = []
-        let eventDict = Dictionary(grouping: report.eventPins) { pin in
-            Int(pin.timestamp.timeIntervalSince(report.startTime))
-        }
-
-        for (index, coord) in report.clRouteBreadcrumbs.enumerated() {
-            let timestamp = report.startTime.addingTimeInterval(Double(index) * 5.0)
-            let events = eventDict[Int(timestamp.timeIntervalSince(report.startTime))] ?? []
-            let speed = events.first?.speedKMPH ?? 0
-            let limit = events.first?.limitKMPH
-            let isOverspeed = events.contains { $0.kind == .overspeed }
-            points.append(SpeedDataPoint(
-                timestamp: timestamp,
-                speedKMPH: speed,
-                limitKMPH: limit,
-                isOverspeed: isOverspeed
-            ))
-        }
-
-        for pin in report.eventPins where pin.kind == .overspeed || pin.kind == .tsrChange {
-            let timestamp = pin.timestamp
-            if !points.contains(where: { abs($0.timestamp.timeIntervalSince(timestamp)) < 2.5 }) {
-                points.append(SpeedDataPoint(
-                    timestamp: timestamp,
-                    speedKMPH: pin.speedKMPH,
-                    limitKMPH: pin.limitKMPH,
-                    isOverspeed: pin.kind == .overspeed
-                ))
-            }
-        }
-
-        return points.sorted { $0.timestamp < $1.timestamp }
     }
 
     private var eventListSection: some View {
@@ -354,14 +320,6 @@ struct MapEventPinView: View {
         }
         .buttonStyle(.plain)
     }
-}
-
-struct SpeedDataPoint: Identifiable {
-    let id = UUID()
-    let timestamp: Date
-    let speedKMPH: Double
-    let limitKMPH: Double?
-    let isOverspeed: Bool
 }
 
 struct StatCard: View {

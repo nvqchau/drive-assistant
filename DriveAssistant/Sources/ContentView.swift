@@ -647,6 +647,11 @@ struct ContentView: View {
         .ignoresSafeArea(.all)
         .scaleEffect(x: 1, y: model.hudMirrorMode ? -1 : 1)
         .sheet(isPresented: $model.isSettingsPresented) { SettingsView(model: model) }
+        .sheet(isPresented: $model.tripSummaryShouldShowPostTripSummary) {
+            if let report = model.tripSummary.currentTrip {
+                TripSummaryView(report: report)
+            }
+        }
         .statusBarHidden(true)
         .onAppear { model.start() }
         .onDisappear { model.stop() }
