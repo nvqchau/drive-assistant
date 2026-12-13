@@ -252,7 +252,7 @@ final class TripSummaryStore: ObservableObject {
     func updateLocation(_ location: CLLocation, speedLimitKMPH: Double?) {
         guard isTripActive else { return }
 
-        let speedKMPH = location.speed * 3.6
+        let speedKMPH = location.speed >= 0 ? location.speed * 3.6 : 0.0
         lastSpeedKMPH = speedKMPH
         lastLimitKMPH = speedLimitKMPH
 

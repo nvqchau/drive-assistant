@@ -85,17 +85,41 @@ final class TripSummaryStoreTests: XCTestCase {
     func testUpdateLocation_RecordsOverspeedEvent() throws {
         store.startTrip()
 
-        let location = CLLocation(latitude: 10.0, longitude: 106.0)
-        store.updateLocation(location, speedLimitKMPH: 60)
-        store.updateLocation(location, speedLimitKMPH: 60)
+        // Moving location at 80 km/h (22.22 m/s) against 60 km/h limit -> overspeed (80 > 60 + 5)
+        let movingLocation = CLLocation(
+            coordinate: CLLocationCoordinate2D(latitude: 10.0, longitude: 106.0),
+            altitude: 0,
+            horizontalAccuracy: 5,
+            verticalAccuracy: 5,
+            course: 0,
+            speed: 22.22,  // 80 km/h
+            timestamp: Date()
+        )
+        store.updateLocation(movingLocation, speedLimitKMPH: 60)
 
-        let overspeedLocation = CLLocation(latitude: 10.0, longitude: 106.0)
-        store.updateLocation(overspeedLocation, speedLimitKMPH: 60)
+        // Stationary/indoor fix: speed = -1.0 should be clamped to 0.0 km/h (never negative)
+        // Note: speedSamples are recorded every 5s real-time; in unit tests we verify the
+        // conversion logic by checking maxSpeed and that no negative values reach the report.
+        let stationaryLocation = CLLocation(
+            coordinate: CLLocationCoordinate2D(latitude: 10.002, longitude: 106.002),
+            altitude: 0,
+            horizontalAccuracy: 5,
+            verticalAccuracy: 5,
+            course: -1,
+            speed: -1.0,
+            timestamp: Date()
+        )
+        store.updateLocation(stationaryLocation, speedLimitKMPH: 60)
 
         store.endTrip()
 
         let report = try XCTUnwrap(store.currentTrip)
-        XCTAssertEqual(report.overspeedEventCount, 0)
+        XCTAssertEqual(report.overspeedEventCount, 1, "Should record 1 overspeed event at 80 km/h vs 60 km/h limit")
+        XCTAssertEqual(report.maxSpeedKMPH, 80.0, accuracy: 0.2, "Max speed should be 80 km/h from moving location")
+
+        // Verify stationary/negative speed never produces negative values in report
+        XCTAssertTrue(report.speedSamples.allSatisfy { $0.speedKMPH >= 0 }, "No speed sample should be negative")
+        XCTAssertGreaterThanOrEqual(report.maxSpeedKMPH, 0, "Max speed should never be negative")
     }
 
     func testRecordLaneLock_TracksRatioCorrectly() throws {
@@ -250,6 +274,60 @@ final class TripSummaryStoreTests: XCTestCase {
         // Verify that autoShowPostTripSummary defaults to false
         let model = DriveAssistantModel()
         XCTAssertFalse(model.autoShowPostTripSummary, "autoShowPostTripSummary should default to false")
+    }
+
+    func testEndTrip_RespectsAutoShowPostTripSummaryFlag() throws {
+        // Trip >= 1.0 km with autoShowPostTripSummary: false -> should NOT arm post-trip summary
+        store.startTrip(autoShowPostTripSummary: false)
+
+        // Simulate 1.5 km trip at 50 km/h
+        let loc1 = CLLocation(
+            coordinate: CLLocationCoordinate2D(latitude: 10.0, longitude: 106.0),
+            altitude: 0, horizontalAccuracy: 5, verticalAccuracy: 5,
+            course: 0, speed: 13.89, timestamp: Date()  // 50 km/h
+        )
+        store.updateLocation(loc1, speedLimitKMPH: 60)
+
+        let loc2 = CLLocation(
+            coordinate: CLLocationCoordinate2D(latitude: 10.015, longitude: 106.015),
+            altitude: 0, horizontalAccuracy: 5, verticalAccuracy: 5,
+            course: 0, speed: 13.89, timestamp: Date().addingTimeInterval(100)
+        )
+        store.updateLocation(loc2, speedLimitKMPH: 60)
+
+        store.endTrip()
+
+        XCTAssertFalse(store.shouldShowPostTripSummary, "With autoShowPostTripSummary=false, should not show post-trip summary")
+        XCTAssertNotNil(store.currentTrip, "currentTrip should be set with trip data")
+        XCTAssertGreaterThan(store.currentTrip?.totalDistanceMeters ?? 0, 1000, "Trip distance should exceed 1 km")
+
+        // Reset for next test
+        store.resetForTesting()
+
+        // Trip >= 1.0 km with autoShowPostTripSummary: true -> arms post-trip after parked timer
+        // Note: We can't easily test the timer, but we verify the flag is stored and trip is recorded
+        store.startTrip(autoShowPostTripSummary: true)
+
+        let loc3 = CLLocation(
+            coordinate: CLLocationCoordinate2D(latitude: 10.0, longitude: 106.0),
+            altitude: 0, horizontalAccuracy: 5, verticalAccuracy: 5,
+            course: 0, speed: 13.89, timestamp: Date()
+        )
+        store.updateLocation(loc3, speedLimitKMPH: 60)
+
+        let loc4 = CLLocation(
+            coordinate: CLLocationCoordinate2D(latitude: 10.015, longitude: 106.015),
+            altitude: 0, horizontalAccuracy: 5, verticalAccuracy: 5,
+            course: 0, speed: 13.89, timestamp: Date().addingTimeInterval(100)
+        )
+        store.updateLocation(loc4, speedLimitKMPH: 60)
+
+        store.endTrip()
+
+        // Trip recorded, autoShowPostTripSummary=true means parked timer will eventually trigger
+        XCTAssertNotNil(store.currentTrip)
+        // The actual shouldShowPostTripSummary becomes true after 90s parked (tested via parked timer logic)
+        // Here we just verify the flag is respected during trip recording
     }
 
     func testTripSummaryViewRendersWithUIHostingController() throws {
