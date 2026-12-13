@@ -834,7 +834,7 @@ extension LaneAndMotionTests {
 
         let candidates = [(vehicleInside, Float(0.9), "car"), (vehicleOutside, Float(0.8), "car")]
 
-        let result = cameraManager.filterVehiclesByLane(candidates, laneOffset: 0.02, frameSize: imageSize)
+        let result = cameraManager.filterVehiclesByLane(candidates, trackedVehicles: [], laneOffset: 0.02, frameSize: imageSize)
 
         // With dynamic lanes active: vehicle at 0.68 should be IN, vehicle at 0.48 should be OUT
         XCTAssertEqual(result.inROI.count, 1, "Exactly one vehicle should be in dynamic lane ROI")
@@ -854,7 +854,7 @@ extension LaneAndMotionTests {
         let vehicleOutsideStatic = CGRect(x: 0.70, y: 0.25, width: 0.1, height: 0.2) // midX=0.75
 
         let candidates2 = [(vehicleCenter, Float(0.9), "car"), (vehicleOutsideStatic, Float(0.8), "car")]
-        let result2 = cameraManager.filterVehiclesByLane(candidates2, laneOffset: 0.02, frameSize: imageSize)
+        let result2 = cameraManager.filterVehiclesByLane(candidates2, trackedVehicles: [], laneOffset: 0.02, frameSize: imageSize)
 
         // With static ROI fallback: vehicle at 0.52 IN, vehicle at 0.75 OUT
         XCTAssertEqual(result2.inROI.count, 1, "Exactly one vehicle should be in static ROI")
@@ -1779,7 +1779,7 @@ final class VideoReplayTests: XCTestCase {
             (motorbikeBox, Float(0.8), "motorbike")
         ]
 
-        let result = cameraManager.filterVehiclesByLane(candidates, laneOffset: 0.02, frameSize: frameSize)
+        let result = cameraManager.filterVehiclesByLane(candidates, trackedVehicles: [], laneOffset: 0.02, frameSize: frameSize)
 
         // SUV (car) should be IN due to >= 35% edge overlap on left side
         XCTAssertEqual(result.inROI.count, 1, "SUV should be inROI via left edge overlap >= 0.35")

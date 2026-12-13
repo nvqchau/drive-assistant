@@ -956,8 +956,8 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         let activeDetections = activeTracks.map { ($0.boundingBox, $0.confidence, $0.label) }
 
         // Filter vehicles by lane membership (dynamic lanes or static ROI fallback)
-        // Preserves existing filterVehiclesByLane signature for LaneAndMotionTests compatibility
-        let filtered = filterVehiclesByLane(activeDetections, laneOffset: laneOffset, frameSize: cameraFrameSize)
+        // Includes predictive cut-in detection using 1.5s Kalman trajectory projection
+        let filtered = filterVehiclesByLane(activeDetections, trackedVehicles: activeTracks, laneOffset: laneOffset, frameSize: cameraFrameSize)
         let inROI = filtered.inROI
         let outOfROI = filtered.outOfROI
 
@@ -1255,37 +1255,45 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
     // MARK: - Vehicle Lane Filtering (Internal for Testing)
 
     /// Filters vehicle candidates by lane membership using dynamic lane edges (when available) or static ROI fallback.
+    /// Also promotes adjacent vehicles cutting laterally into the ego lane based on 1.5s Kalman trajectory prediction.
     /// - Parameters:
     ///   - candidates: Array of (boundingBox, confidence, label) tuples in normalized coordinates [0..1], top-left origin
+    ///   - trackedVehicles: Active tracked vehicles with trackIDs (from ByteTracker) for cut-in prediction
     ///   - laneOffset: Ego-lane center offset from frame center (0.5)
     ///   - frameSize: Camera frame size for dynamic lane edge interpolation
     /// - Returns: Tuple of (inROI, outOfROI) vehicle candidates
     internal func filterVehiclesByLane(
         _ candidates: [(CGRect, Float, String)],
+        trackedVehicles: [TrackedVehicle],
         laneOffset: Double,
         frameSize: CGSize
     ) -> (inROI: [(CGRect, Float, String)], outOfROI: [(CGRect, Float, String)]) {
         var inROI: [(CGRect, Float, String)] = []
         var outOfROI: [(CGRect, Float, String)] = []
 
+        // Build trackID -> TrackedVehicle map for quick lookup
+        let trackMap = Dictionary(uniqueKeysWithValues: trackedVehicles.map { ($0.trackID, $0) })
+
         // Get dynamic lane edges from LaneDetector (normalized 0...1, top-left origin)
         let dynamicLaneEdgesAvailable = laneDetector?.leftLaneConfidence ?? 0 > 0.5 && laneDetector?.rightLaneConfidence ?? 0 > 0.5
 
+        let laneCenterX = 0.5 + laneOffset
+
         for candidate in candidates {
             let box = candidate.0
+            let label = candidate.2
             let bottomYFromTop = 1.0 - box.minY  // Convert from Vision bottom-origin to top-origin
             var isInLane = false
 
-            let laneCenterX = 0.5 + laneOffset
             let isLeftOfLaneCenter = box.midX < laneCenterX
+            let isMultiTrack = label == "car" || label == "truck" || label == "bus"
 
+            // --- Static ROI / Dynamic Lane Edge Check (existing logic) ---
             if dynamicLaneEdgesAvailable,
                let laneEdges = laneDetector?.getLaneEdgesAtY(bottomYFromTop, imageSize: frameSize) {
-                // Dynamic lane edges from detected road markings
                 let leftEdge = laneEdges.left
                 let rightEdge = laneEdges.right
 
-                // Check if box center is within lane edges OR bottom edge overlap
                 let centerInside = box.midX >= leftEdge && box.midX <= rightEdge
                 let boxLeft = box.minX
                 let boxRight = box.maxX
@@ -1295,9 +1303,6 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
                     let overlapRight = min(boxRight, rightEdge)
                     let overlapWidth = max(0, overlapRight - overlapLeft)
                     let edgeOverlap = overlapWidth / boxWidth >= 0.40
-                    // Left-edge rule: for multi-track vehicles (car/truck/bus) allow edgeOverlap >= 0.35
-                    // For motorcycles/motorbikes keep strict centerInside to prevent oncoming false positives
-                    let isMultiTrack = candidate.2 == "car" || candidate.2 == "truck" || candidate.2 == "bus"
                     let leftEdgeOverlap = overlapWidth / boxWidth >= 0.35
                     if isLeftOfLaneCenter {
                         isInLane = isMultiTrack ? (centerInside || leftEdgeOverlap) : centerInside
@@ -1306,19 +1311,69 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
                     }
                 }
             } else {
-                // Fallback to static trapezoid ROI
                 let bottomCenterInside = Self.isInsideForwardLaneROI(x: box.midX, yFromTop: bottomYFromTop,
                                                                       laneCenterOffsetX: laneOffset,
                                                                       truncateTopY: nil)
                 let bottomEdgeOverlap = Self.hasSufficientBottomEdgeOverlap(box: box, laneCenterOffsetX: laneOffset, bottomYFromTop: bottomYFromTop)
-                // Left-edge rule: for multi-track vehicles (car/truck/bus) allow edgeOverlap >= 0.35
-                // For motorcycles/motorbikes keep strict bottomCenterInside
-                let isMultiTrack = candidate.2 == "car" || candidate.2 == "truck" || candidate.2 == "bus"
                 let leftEdgeOverlap = Self.hasSufficientBottomEdgeOverlapWithThreshold(box: box, laneCenterOffsetX: laneOffset, bottomYFromTop: bottomYFromTop, threshold: 0.35)
                 if isLeftOfLaneCenter {
                     isInLane = isMultiTrack ? (bottomCenterInside || leftEdgeOverlap) : bottomCenterInside
                 } else {
                     isInLane = bottomCenterInside || bottomEdgeOverlap
+                }
+            }
+
+            // --- Predictive Cut-In Detection (NEW) ---
+            // If not already in lane, check if an adjacent vehicle's 1.5s predicted trajectory
+            // enters the ego lane while moving laterally inward and approaching.
+            if !isInLane {
+                // Find the tracked vehicle matching this candidate by IoU
+                var matchedTrack: TrackedVehicle?
+                var bestIoU: CGFloat = 0
+                for track in trackedVehicles {
+                    let iou = intersectionOverUnion(track.boundingBox, box)
+                    if iou > bestIoU && iou >= 0.3 {
+                        bestIoU = iou
+                        matchedTrack = track
+                    }
+                }
+
+                if let track = matchedTrack,
+                   let predictedBox = byteTracker.predictedBoundingBox(for: track.trackID, horizonSeconds: 1.5) {
+                    let predictedBottomYFromTop = 1.0 - predictedBox.minY
+                    let predictedMidX = predictedBox.midX
+
+                    // Check if predicted bottom center enters ego lane corridor
+                    let predictedInEgoLane: Bool
+                    if dynamicLaneEdgesAvailable,
+                       let laneEdges = laneDetector?.getLaneEdgesAtY(predictedBottomYFromTop, imageSize: frameSize) {
+                        predictedInEgoLane = predictedMidX >= laneEdges.left && predictedMidX <= laneEdges.right
+                    } else {
+                        predictedInEgoLane = Self.isInsideForwardLaneROI(x: predictedMidX, yFromTop: predictedBottomYFromTop,
+                                                                          laneCenterOffsetX: laneOffset,
+                                                                          truncateTopY: nil)
+                    }
+
+                    // Lateral velocity toward lane center (|vx| >= 0.03 normalized/s inward)
+                    // Approximate vx from current box vs predicted box center shift over 1.5s
+                    let currentMidX = box.midX
+                    let lateralShift = predictedMidX - currentMidX  // Positive = rightward, negative = leftward
+                    let lateralVelocity = lateralShift / 1.5  // normalized/s
+
+                    // Moving laterally inward toward lane center
+                    let movingInward: Bool
+                    if isLeftOfLaneCenter {
+                        movingInward = lateralVelocity >= 0.03  // Moving rightward toward center
+                    } else {
+                        movingInward = lateralVelocity <= -0.03  // Moving leftward toward center
+                    }
+
+                    // Approaching (bottomYFromTop >= 0.55)
+                    let isApproaching = bottomYFromTop >= 0.55
+
+                    if predictedInEgoLane && movingInward && isApproaching {
+                        isInLane = true  // Promote to inROI
+                    }
                 }
             }
 

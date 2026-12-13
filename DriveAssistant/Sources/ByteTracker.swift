@@ -391,6 +391,49 @@ public final class ByteTracker {
         )
     }
 
+    /// Returns the Kalman-predicted bounding box at `t + horizonSeconds` for a given track.
+    /// Only projects for confirmed tracks (age >= 3, timeSinceUpdate == 0).
+    /// Clamps lateral velocity to prevent stationary roadside objects from drifting into the ego lane.
+    /// - Parameters:
+    ///   - trackID: The track ID to project
+    ///   - horizonSeconds: Time horizon in seconds (e.g., 1.5 for 1.5s projection)
+    /// - Returns: Predicted bounding box, or `nil` if track is unconfirmed/unstable or doesn't exist
+    public func predictedBoundingBox(for trackID: Int, horizonSeconds: Double) -> CGRect? {
+        lock.lock()
+        defer { lock.unlock() }
+
+        guard let track = tracks[trackID] else { return nil }
+        guard track.age >= 3, track.timeSinceUpdate == 0 else { return nil }
+        guard track.kalman.initialized else { return nil }
+
+        let dt = self.dt
+        let steps = Int(horizonSeconds / dt)
+        guard steps > 0 else { return getBoundingBox(from: track.kalman) }
+
+        // Extract current Kalman state
+        var x = track.kalman.x
+        // State: [cx, cy, w, h, vx, vy, vw, vh]
+        let vx = x[4]
+        let vy = x[5]
+
+        // Clamp lateral velocity (vx) to prevent stationary objects from drifting laterally
+        // Max lateral drift for stationary object: ~0.005 normalized/s (empirical)
+        let clampedVx = max(-0.005, min(0.005, vx))
+
+        // Project forward
+        let projectedCx = x[0] + clampedVx * horizonSeconds
+        let projectedCy = x[1] + vy * horizonSeconds
+        let w = max(0.001, x[2])
+        let h = max(0.001, x[3])
+
+        return CGRect(
+            x: projectedCx - w/2,
+            y: projectedCy - h/2,
+            width: w,
+            height: h
+        )
+    }
+
     // MARK: - Matrix Utilities
 
     private func invertMatrix(_ m: [[Double]]) -> [[Double]] {
