@@ -485,7 +485,11 @@ final class ByteTrackerTests: XCTestCase {
     func testByteTracker_PredictedBoundingBox_ProjectsSizeExpansionAndClampsAt1_5x() {
         // Establish a track with 10 frames of an APPROACHING vehicle (moving down/forward)
         // y decreases in Vision coords = moving toward camera -> bottomYFromTop increases
-        // Feed detections where box grows (approaching) - both width and height increase slightly
+        // Feed detections where box grows RAPIDLY so unconstrained projection exceeds 2.0x,
+        // proving the 1.5x clamp guard executes.
+        // Width growth: +0.025/frame, Height growth: +0.025/frame
+        // After 10 frames: w=0.08+0.025*9=0.305, h=0.08+0.025*9=0.305 (3.8x from start)
+        // Kalman projects vw/vh forward 1.5s -> unconstrained would far exceed 1.5x
         var frame10: [TrackedVehicle] = []
         let trackID: Int
         do {
@@ -495,13 +499,12 @@ final class ByteTrackerTests: XCTestCase {
             trackID = frame1[0].trackID
             XCTAssertEqual(frame1[0].age, 1)
         }
-        // 9 more frames: vehicle approaches, box grows (y decreases in Vision = moves down in top-origin)
-        // x stays ~0.50, y: 0.30 -> 0.25 -> 0.20 ... box height: 0.08 -> 0.10 -> 0.12
-        // width also grows slightly: 0.08 -> 0.09 -> 0.10 (approaching vehicle gets wider too)
+        // 9 more frames: vehicle approaches, box grows RAPIDLY
+        // x stays ~0.50, y: 0.30 -> 0.25 -> 0.20 ... box grows rapidly
         for i in 1..<10 {
             let y = 0.30 - Double(i) * 0.01  // 0.29, 0.28, ... 0.21 (moving toward camera)
-            let h = 0.08 + Double(i) * 0.01  // 0.09, 0.10, ... 0.17 (growing)
-            let w = 0.08 + Double(i) * 0.002 // 0.082, 0.084, ... 0.098 (slow width growth)
+            let w = 0.08 + Double(i) * 0.025  // 0.105, 0.130, ... 0.305 (rapid width growth)
+            let h = 0.08 + Double(i) * 0.025  // 0.105, 0.130, ... 0.305 (rapid height growth)
             frame10 = byteTracker.update(detections: [
                 (CGRect(x: 0.50, y: y, width: w, height: h), 0.85, "car")
             ])
@@ -514,16 +517,14 @@ final class ByteTrackerTests: XCTestCase {
         let currentW = currentBox.width
         let currentH = currentBox.height
 
-        // Project 1.5s forward - should expand but clamp at 1.5x
+        // Project 1.5s forward - should expand but clamp at exactly 1.5x
         let predictedBox = byteTracker.predictedBoundingBox(for: trackID, horizonSeconds: 1.5)
         XCTAssertNotNil(predictedBox, "Confirmed approaching track should have predicted box")
         guard let predicted = predictedBox else { return }
 
-        // Width/height should expand (vehicle approaching) but clamped at 1.5x
-        XCTAssertGreaterThan(predicted.width, currentW, "Width should expand for approaching vehicle (vw > 0)")
-        XCTAssertLessThanOrEqual(predicted.width, currentW * 1.5 + 0.001, "Width expansion clamped at 1.5x")
-        XCTAssertGreaterThan(predicted.height, currentH, "Height should expand for approaching vehicle (vh > 0)")
-        XCTAssertLessThanOrEqual(predicted.height, currentH * 1.5 + 0.001, "Height expansion clamped at 1.5x")
+        // Width/height MUST be clamped at exactly 1.5x (proves clamp guard executes)
+        XCTAssertEqual(predicted.width, currentW * 1.5, accuracy: 0.001, "Width expansion clamped at exactly 1.5x")
+        XCTAssertEqual(predicted.height, currentH * 1.5, accuracy: 0.001, "Height expansion clamped at exactly 1.5x")
     }
 
     /// Test that filterVehiclesByLane rejects a fast-approaching parallel vehicle with minor lateral jitter
@@ -533,38 +534,50 @@ final class ByteTrackerTests: XCTestCase {
         let frameSize = CGSize(width: 1280, height: 720)
         let tracker = ByteTracker()
 
-        // Track 1: GENUINE CUT-IN - motorbike merging laterally with clear inward velocity
-        // x: 0.22 -> 0.24 -> 0.26 -> ... -> 0.40 (0.02/frame lateral, vy ~ 0.01/frame)
-        // |vx| = 0.3 normalized/s, |vy| = 0.15 normalized/s -> |vx| >= |vy| * 0.25 (0.3 >= 0.0375) PASS
-        var cutInTrackedVehicles: [TrackedVehicle] = []
+        // Track BOTH vehicles in the SAME tracker to avoid track ID collision
+        // Feed combined detections for 10 frames
+        var allTrackedVehicles: [TrackedVehicle] = []
+
+        // Motorbike: genuine cut-in from left adjacent lane into ego lane
+        // Gentle lateral velocity (~0.1 norm/s), moderate longitudinal velocity (~0.13 norm/s)
+        // Final position: midX=0.38 (outside static ROI left edge at yFromTop=0.55), bottomYFromTop=0.55
+        let motorbikeXs: [Double] = [0.32, 0.323, 0.326, 0.329, 0.332, 0.335, 0.338, 0.341, 0.344, 0.35]
+        let motorbikeYs: [Double] = [0.40, 0.404, 0.408, 0.412, 0.416, 0.42, 0.424, 0.428, 0.432, 0.44]
+        let motorbikeWs: [Double] = [0.06, 0.062, 0.064, 0.066, 0.068, 0.07, 0.072, 0.074, 0.076, 0.078]
+        let motorbikeHs: [Double] = [0.13, 0.133, 0.136, 0.139, 0.142, 0.145, 0.148, 0.151, 0.154, 0.15]
+
+        // Parallel car: fast approach in left adjacent lane, minor lateral jitter only
+        // High longitudinal velocity, near-zero lateral velocity (|vx| < |vy| * 0.25)
+        // Final position: midX=0.25 (well outside static ROI left edge at yFromTop=0.78), bottomYFromTop=0.78
+        let parallelXs: [Double] = [0.25, 0.252, 0.248, 0.251, 0.249, 0.252, 0.248, 0.25, 0.249, 0.25]
+        let parallelYs: [Double] = [0.30, 0.285, 0.27, 0.255, 0.24, 0.23, 0.22, 0.215, 0.21, 0.22]
+        let parallelWs: [Double] = Array(repeating: 0.1, count: 10)
+        let parallelHs: [Double] = [0.15, 0.16, 0.17, 0.18, 0.19, 0.20, 0.21, 0.22, 0.23, 0.24]
+
         for i in 0..<10 {
-            let motorbikeX = 0.22 + Double(i) * 0.02
-            let motorbikeY = 0.35 + Double(i) * 0.01
             let detections = [
-                (CGRect(x: motorbikeX, y: motorbikeY, width: 0.06, height: 0.15), Float(0.8), "motorbike")
+                (CGRect(x: motorbikeXs[i], y: motorbikeYs[i], width: motorbikeWs[i], height: motorbikeHs[i]), Float(0.8), "motorbike"),
+                (CGRect(x: parallelXs[i], y: parallelYs[i], width: parallelWs[i], height: parallelHs[i]), Float(0.8), "car")
             ]
-            cutInTrackedVehicles = tracker.update(detections: detections)
+            allTrackedVehicles = tracker.update(detections: detections)
         }
 
-        // Track 2: FAST PARALLEL with minor lateral jitter (same tracker to avoid ID collision)
-        // x: 0.30 -> 0.302 -> 0.298 -> ... (tiny jitter ~0.002/frame = 0.03 normalized/s)
-        // y: 0.35 -> 0.30 -> 0.25 ... (fast approach vy ~ -0.5 normalized/s)
-        // |vx| ~ 0.03, |vy| ~ 0.5 -> |vx| < |vy| * 0.25 (0.03 < 0.125) FAIL - should be rejected
-        var parallelTrackedVehicles: [TrackedVehicle] = []
-        let jitterX: [Double] = [0.30, 0.302, 0.298, 0.301, 0.299, 0.302, 0.298, 0.30, 0.299, 0.30]
-        for i in 0..<10 {
-            let parallelY = 0.35 - Double(i) * 0.01  // Fast approach
-            let detections = [
-                (CGRect(x: jitterX[i], y: parallelY, width: 0.1, height: 0.2), Float(0.8), "car")
-            ]
-            parallelTrackedVehicles = tracker.update(detections: detections)
+        // Get the track IDs from the tracked vehicles
+        guard let cutInTrack = allTrackedVehicles.first(where: { $0.label == "motorbike" }),
+              let parallelTrack = allTrackedVehicles.first(where: { $0.label == "car" }) else {
+            XCTFail("Failed to get tracked vehicles")
+            return
         }
+        XCTAssertGreaterThanOrEqual(cutInTrack.age, 3)
+        XCTAssertEqual(cutInTrack.timeSinceUpdate, 0)
+        XCTAssertGreaterThanOrEqual(parallelTrack.age, 3)
+        XCTAssertEqual(parallelTrack.timeSinceUpdate, 0)
 
-        // Final positions after 10 frames each
-        // cut-in: x≈0.40, y≈0.45 -> midX=0.43, bottomYFromTop=0.60
-        // parallel: x≈0.30, y≈0.25 -> midX=0.35, bottomYFromTop=0.75
-        let cutInBox = CGRect(x: 0.40, y: 0.45, width: 0.06, height: 0.15)
-        let parallelBox = CGRect(x: 0.30, y: 0.25, width: 0.1, height: 0.2)
+        // Final positions after 10 frames
+        // Motorbike cut-in: midX=0.38 (outside static ROI), bottomYFromTop=0.55
+        // Parallel car: midX=0.25 (outside static ROI, no edge overlap), bottomYFromTop=0.78
+        let cutInBox = CGRect(x: 0.35, y: 0.45, width: 0.06, height: 0.15)
+        let parallelBox = CGRect(x: 0.20, y: 0.22, width: 0.1, height: 0.24)
 
         let candidates = [
             (cutInBox, Float(0.8), "motorbike"),
@@ -572,15 +585,112 @@ final class ByteTrackerTests: XCTestCase {
         ]
 
         // Use tracker which has both tracks (cut-in track ID and parallel track ID)
-        let trackedVehicles = cutInTrackedVehicles + parallelTrackedVehicles
-        let result = cameraManager.filterVehiclesByLane(candidates, trackedVehicles: trackedVehicles, laneOffset: 0.02, frameSize: frameSize, tracker: tracker)
+        let result = cameraManager.filterVehiclesByLane(candidates, trackedVehicles: allTrackedVehicles, laneOffset: 0.02, frameSize: frameSize, tracker: tracker)
 
-        // Genuine cut-in motorbike MUST be promoted to inROI
+        // Genuine cut-in motorbike MUST be promoted to inROI via predictive cut-in detection
         XCTAssertEqual(result.inROI.count, 1, "Genuine cut-in motorbike MUST be promoted to inROI")
         XCTAssertEqual(result.inROI.first?.2, "motorbike", "Promoted vehicle must be the cut-in motorbike")
 
-        // Fast parallel car with minor jitter MUST stay in outOfROI
+        // Fast parallel car with minor jitter MUST stay in outOfROI (rejected by genuineInwardAngle check)
         XCTAssertEqual(result.outOfROI.count, 1, "Fast parallel car with jitter MUST remain in outOfROI")
         XCTAssertEqual(result.outOfROI.first?.2, "car", "Out-of-ROI vehicle must be the parallel car")
+    }
+
+    // MARK: - CameraManager Coasting Lead Lock Tests (Issue #15)
+
+    /// Test that selectUsableAndLeadTrack retains an already-locked track for up to 3 missed frames
+    /// (timeSinceUpdate = 1, 2, 3) and drops it on the 4th frame (timeSinceUpdate = 4).
+    /// Also verifies unlocked coasting tracks never spawn new lead locks.
+    func testCameraManager_CoastingLeadLock_RetainsFor3FramesAndDropsOn4thFrame() {
+        let cameraManager = CameraManager()
+        let frameSize = CGSize(width: 1280, height: 720)
+
+        // Build a TRACKED vehicle with trackID = 7 (already locked lead) at various timeSinceUpdate values
+        // and an UNLOCKED coasting track with trackID = 9 (timeSinceUpdate = 1)
+        func makeTrackedVehicles(leadTimeSinceUpdate: Int, unlockedTimeSinceUpdate: Int = 0) -> [TrackedVehicle] {
+            // Locked lead track (trackID = 7) - position in ROI
+            let leadTrack = TrackedVehicle(
+                trackID: 7,
+                boundingBox: CGRect(x: 0.45, y: 0.40, width: 0.15, height: 0.25),
+                confidence: 0.9,
+                label: "car",
+                age: 10,
+                timeSinceUpdate: leadTimeSinceUpdate,
+                isHighConfidence: true
+            )
+            // Unlocked coasting track (trackID = 9) - also in ROI but NOT the current lead
+            let unlockedTrack = TrackedVehicle(
+                trackID: 9,
+                boundingBox: CGRect(x: 0.50, y: 0.50, width: 0.10, height: 0.15),
+                confidence: 0.8,
+                label: "car",
+                age: 5,
+                timeSinceUpdate: unlockedTimeSinceUpdate,
+                isHighConfidence: true
+            )
+            // Active track in ROI (timeSinceUpdate = 0)
+            let activeTrack = TrackedVehicle(
+                trackID: 11,
+                boundingBox: CGRect(x: 0.55, y: 0.60, width: 0.12, height: 0.18),
+                confidence: 0.85,
+                label: "car",
+                age: 8,
+                timeSinceUpdate: 0,
+                isHighConfidence: true
+            )
+            return [leadTrack, unlockedTrack, activeTrack]
+        }
+
+        // inROITrackIDs: only tracks with timeSinceUpdate == 0 are in ROI
+        let inROITrackIDs = Set([11])  // Only activeTrack is in ROI
+
+        // --- Case 1: leadTimeSinceUpdate = 1 (1st missed frame) ---
+        var (usable, selectedLead) = cameraManager.selectUsableAndLeadTrack(
+            from: makeTrackedVehicles(leadTimeSinceUpdate: 1, unlockedTimeSinceUpdate: 1),
+            currentLeadID: 7,
+            inROITrackIDs: inROITrackIDs
+        )
+        XCTAssertTrue(usable.contains { $0.trackID == 7 }, "Locked lead at timeSinceUpdate=1 MUST stay in usable")
+        XCTAssertEqual(selectedLead?.trackID, 7, "Locked lead at timeSinceUpdate=1 MUST remain selectedLead")
+        XCTAssertFalse(usable.contains { $0.trackID == 9 }, "Unlocked coasting track (timeSinceUpdate=1) MUST be excluded from usable")
+
+        // --- Case 2: leadTimeSinceUpdate = 2 (2nd missed frame) ---
+        (usable, selectedLead) = cameraManager.selectUsableAndLeadTrack(
+            from: makeTrackedVehicles(leadTimeSinceUpdate: 2, unlockedTimeSinceUpdate: 2),
+            currentLeadID: 7,
+            inROITrackIDs: inROITrackIDs
+        )
+        XCTAssertTrue(usable.contains { $0.trackID == 7 }, "Locked lead at timeSinceUpdate=2 MUST stay in usable")
+        XCTAssertEqual(selectedLead?.trackID, 7, "Locked lead at timeSinceUpdate=2 MUST remain selectedLead")
+        XCTAssertFalse(usable.contains { $0.trackID == 9 }, "Unlocked coasting track (timeSinceUpdate=2) MUST be excluded from usable")
+
+        // --- Case 3: leadTimeSinceUpdate = 3 (3rd missed frame) ---
+        (usable, selectedLead) = cameraManager.selectUsableAndLeadTrack(
+            from: makeTrackedVehicles(leadTimeSinceUpdate: 3, unlockedTimeSinceUpdate: 3),
+            currentLeadID: 7,
+            inROITrackIDs: inROITrackIDs
+        )
+        XCTAssertTrue(usable.contains { $0.trackID == 7 }, "Locked lead at timeSinceUpdate=3 MUST stay in usable")
+        XCTAssertEqual(selectedLead?.trackID, 7, "Locked lead at timeSinceUpdate=3 MUST remain selectedLead")
+        XCTAssertFalse(usable.contains { $0.trackID == 9 }, "Unlocked coasting track (timeSinceUpdate=3) MUST be excluded from usable")
+
+        // --- Case 4: leadTimeSinceUpdate = 4 (4th missed frame -> DROP) ---
+        (usable, selectedLead) = cameraManager.selectUsableAndLeadTrack(
+            from: makeTrackedVehicles(leadTimeSinceUpdate: 4, unlockedTimeSinceUpdate: 1),
+            currentLeadID: 7,
+            inROITrackIDs: inROITrackIDs
+        )
+        XCTAssertFalse(usable.contains { $0.trackID == 7 }, "Locked lead at timeSinceUpdate=4 MUST be DROPPED from usable")
+        // With lead dropped, closest inROI track (trackID 11) should become new lead
+        XCTAssertEqual(selectedLead?.trackID, 11, "After lead drops, closest inROI track (11) should become new lead")
+
+        // --- Case 5: No current lead, unlocked coasting track (timeSinceUpdate=1) should NEVER spawn new lock ---
+        (usable, selectedLead) = cameraManager.selectUsableAndLeadTrack(
+            from: makeTrackedVehicles(leadTimeSinceUpdate: 0, unlockedTimeSinceUpdate: 1), // lead not coasting
+            currentLeadID: nil,
+            inROITrackIDs: inROITrackIDs
+        )
+        XCTAssertFalse(usable.contains { $0.trackID == 9 }, "Unlocked coasting track MUST be excluded from usable when no current lead")
+        XCTAssertEqual(selectedLead?.trackID, 11, "With no current lead, closest inROI track (11) becomes lead")
     }
 }

@@ -951,16 +951,20 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         // Run ByteTracker on hood-filtered detections (preserves track IDs through low-conf dips)
         let trackedVehicles = byteTracker.update(detections: hoodFiltered)
 
-        // Allow existing leadVehicleTrackID to coast up to 3 missed frames (timeSinceUpdate <= 3)
-        // using Kalman prediction, while new target acquisition requires timeSinceUpdate == 0.
-        let usableTracks = trackedVehicles.filter { track in
-            track.timeSinceUpdate == 0 || (leadVehicleTrackID != nil && track.trackID == leadVehicleTrackID! && track.timeSinceUpdate <= 3)
-        }
-        let activeDetections = usableTracks.map { ($0.boundingBox, $0.confidence, $0.label) }
+        // Read leadVehicleTrackID under trackingLock for thread safety
+        let currentLeadID: Int?
+        trackingLock.lock()
+        currentLeadID = leadVehicleTrackID
+        trackingLock.unlock()
 
         // Filter vehicles by lane membership (dynamic lanes or static ROI fallback)
         // Includes predictive cut-in detection using 1.5s Kalman trajectory projection
-        let filtered = filterVehiclesByLane(activeDetections, trackedVehicles: usableTracks, laneOffset: laneOffset, frameSize: cameraFrameSize)
+        let filtered = filterVehiclesByLane(
+            trackedVehicles.map { ($0.boundingBox, $0.confidence, $0.label) },
+            trackedVehicles: trackedVehicles,
+            laneOffset: laneOffset,
+            frameSize: cameraFrameSize
+        )
         let inROI = filtered.inROI
         let outOfROI = filtered.outOfROI
 
@@ -969,43 +973,21 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
             self.outOfROIVehicles = outOfROI
         }
 
-        // Build inROITracks: usable tracks whose bounding boxes are in inROI
-        let inROITracks = usableTracks.filter { track in
-            inROI.contains { $0.0 == track.boundingBox }
-        }
+        // Build inROITrackIDs: trackIDs of inROI vehicles (must have timeSinceUpdate == 0)
+        let inROITrackIDs = Set(inROI.compactMap { candidate in
+            trackedVehicles.first(where: { $0.boundingBox == candidate.0 && $0.timeSinceUpdate == 0 })?.trackID
+        })
 
-        // Lock lead vehicle by trackID: prefer current leadVehicleTrackID if still inROI,
-        // BUT allow a significantly closer vehicle (closestBottom > currentTrackBottom + 0.06)
-        // to preempt a distant locked track (prevents locking through a close car onto a distant car)
-        let selectedTrack: TrackedVehicle?
-        if let currentLeadID = leadVehicleTrackID,
-           let currentTrack = inROITracks.first(where: { $0.trackID == currentLeadID }) {
-            // Check if any other inROI track is significantly closer
-            let currentBottom = 1.0 - currentTrack.boundingBox.minY
-            let closerTrack = inROITracks.first { track in
-                guard track.trackID != currentLeadID else { return false }
-                let trackBottom = 1.0 - track.boundingBox.minY
-                return trackBottom > currentBottom + 0.06
-            }
-            if let closerTrack = closerTrack {
-                selectedTrack = closerTrack  // Preempt distant lock with closer vehicle
-            } else {
-                selectedTrack = currentTrack
-            }
-        } else if let closest = inROITracks.max(by: { a, b in
-            // Closest = largest box bottom (lowest in frame = nearest)
-            let aBottom = 1.0 - a.boundingBox.minY
-            let bBottom = 1.0 - b.boundingBox.minY
-            return aBottom < bBottom
-        }) {
-            selectedTrack = closest
-        } else {
-            selectedTrack = nil
-        }
+        // Thread-safe lead track selection with coasting logic
+        let (usableTracks, selectedTrack) = self.selectUsableAndLeadTrack(
+            from: trackedVehicles,
+            currentLeadID: currentLeadID,
+            inROITrackIDs: inROITrackIDs
+        )
 
         // Diagnostic: log oncoming lane suspect when lead switches to a track on left side
         if let selectedTrack,
-           let currentLeadID = leadVehicleTrackID,
+           let currentLeadID = currentLeadID,
            selectedTrack.trackID != currentLeadID,
            selectedTrack.boundingBox.midX < 0.35 {
             Task { await diagnostics?.record(type: "oncoming_lane_suspect", details: "trackID=\(selectedTrack.trackID), midX=\(selectedTrack.boundingBox.midX)") }
@@ -1047,6 +1029,7 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
             self.leadVehicleTrackID = selectedTrack.trackID
         }
     }
+
     private func selectLeadVehicle(from observations: [(CGRect, Float, String)]) -> (CGRect, Float, String)? {
         guard !observations.isEmpty else {
             pendingBox = nil
@@ -1109,6 +1092,55 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
             }
         }
         return candidate
+    }
+
+    // MARK: - Thread-Safe Lead Track Selection & Coasting Helper
+
+    /// Selects usable tracks (including coasting lead) and the lead track to lock.
+    /// Protects leadVehicleTrackID reads on queue via trackingLock.
+    /// - Parameters:
+    ///   - trackedVehicles: All tracked vehicles from ByteTracker
+    ///   - currentLeadID: Current leadVehicleTrackID (read under trackingLock)
+    ///   - inROITrackIDs: Set of trackIDs currently in ROI (must have timeSinceUpdate == 0)
+    /// - Returns: (usable tracks for downstream, selected lead track to lock)
+    internal func selectUsableAndLeadTrack(
+        from trackedVehicles: [TrackedVehicle],
+        currentLeadID: Int?,
+        inROITrackIDs: Set<Int>
+    ) -> (usable: [TrackedVehicle], selectedLead: TrackedVehicle?) {
+        // usable = active tracks (timeSinceUpdate == 0) + coasting lead (timeSinceUpdate <= 3)
+        let usable = trackedVehicles.filter { track in
+            track.timeSinceUpdate == 0 || (currentLeadID != nil && track.trackID == currentLeadID! && track.timeSinceUpdate <= 3)
+        }
+
+        // inROI tracks (timeSinceUpdate == 0 by construction) are candidates for NEW lead acquisition
+        let inROITracks = usable.filter { inROITrackIDs.contains($0.trackID) }
+
+        var selectedLead: TrackedVehicle? = nil
+
+        // FIRST: If we have a current lead ID and it's in usable (active or coasting <=3), retain it
+        // UNLESS a significantly closer inROI track preempts it
+        if let currentLeadID = currentLeadID,
+           let currentTrack = usable.first(where: { $0.trackID == currentLeadID }) {
+            // Check if any inROI track is significantly closer (preempts distant coasting lead)
+            let currentBottom = 1.0 - currentTrack.boundingBox.minY
+            let closerTrack = inROITracks.first { track in
+                guard track.trackID != currentLeadID else { return false }
+                let trackBottom = 1.0 - track.boundingBox.minY
+                return trackBottom > currentBottom + 0.06
+            }
+            selectedLead = closerTrack ?? currentTrack
+        } else if let closest = inROITracks.max(by: { a, b in
+            // SECOND: No current lead in usable - pick closest inROI track
+            let aBottom = 1.0 - a.boundingBox.minY
+            let bBottom = 1.0 - b.boundingBox.minY
+            return aBottom < bBottom
+        }) {
+            selectedLead = closest
+        }
+        // Coasting lead (timeSinceUpdate > 0) is NEVER selected as NEW lock - only retained if already currentLeadID
+
+        return (usable, selectedLead)
     }
 
     private func isPlausibleContinuation(from previous: CGRect, to candidate: CGRect) -> Bool {
