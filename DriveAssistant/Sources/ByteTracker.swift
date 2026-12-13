@@ -416,12 +416,14 @@ public final class ByteTracker {
         let vx = x[4]
         let vy = x[5]
 
-        // Clamp lateral velocity (vx) to prevent stationary objects from drifting laterally
-        // Max lateral drift for stationary object: ~0.005 normalized/s (empirical)
-        let clampedVx = max(-0.005, min(0.005, vx))
+        // Stationary noise deadband + realistic physical cap:
+        // - Objects with |vx| < 0.01 normalized/s (jitter) project 0.0 lateral drift
+        // - Genuine cut-in vehicles with |vx| >= 0.03 normalized/s project accurately
+        // - Cap at ±0.45 normalized/s (≈ 6.75 m/s at 15m range) for physical realism
+        let effectiveVx = abs(vx) < 0.01 ? 0.0 : max(-0.45, min(0.45, vx))
 
         // Project forward
-        let projectedCx = x[0] + clampedVx * horizonSeconds
+        let projectedCx = x[0] + effectiveVx * horizonSeconds
         let projectedCy = x[1] + vy * horizonSeconds
         let w = max(0.001, x[2])
         let h = max(0.001, x[3])

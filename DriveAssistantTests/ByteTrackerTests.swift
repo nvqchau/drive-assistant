@@ -283,41 +283,38 @@ final class ByteTrackerTests: XCTestCase {
     /// Test that predictedBoundingBox projects lateral and longitudinal motion accurately
     /// for confirmed tracks (age >= 3, timeSinceUpdate == 0) and returns nil for unconfirmed tracks.
     func testByteTracker_PredictedBoundingBox_ConfirmedTrackProjectsAccurately() {
-        // Establish a track with 3 high-confidence detections moving rightward and downward
-        let frame1 = byteTracker.update(detections: [
-            (CGRect(x: 0.40, y: 0.45, width: 0.1, height: 0.1), 0.85, "car")
-        ])
-        let trackID = frame1[0].trackID
-        XCTAssertEqual(frame1[0].age, 1)
-
-        let frame2 = byteTracker.update(detections: [
-            (CGRect(x: 0.42, y: 0.48, width: 0.1, height: 0.1), 0.85, "car")
-        ])
-        XCTAssertEqual(frame2[0].age, 2)
-        XCTAssertEqual(frame2[0].trackID, trackID)
-
-        let frame3 = byteTracker.update(detections: [
-            (CGRect(x: 0.44, y: 0.51, width: 0.1, height: 0.1), 0.85, "car")
-        ])
-        XCTAssertEqual(frame3[0].age, 3)
+        // Establish a track with 10 high-confidence detections moving rightward
+        // to ensure Kalman velocity converges to ~0.3 normalized/s
+        var frame3: [TrackedVehicle] = []
+        let trackID: Int
+        do {
+            let frame1 = byteTracker.update(detections: [
+                (CGRect(x: 0.40, y: 0.45, width: 0.1, height: 0.1), 0.85, "car")
+            ])
+            trackID = frame1[0].trackID
+            XCTAssertEqual(frame1[0].age, 1)
+        }
+        for i in 1..<10 {
+            let x = 0.40 + Double(i) * 0.02  // 0.42, 0.44, 0.46, ..., 0.58
+            frame3 = byteTracker.update(detections: [
+                (CGRect(x: x, y: 0.45 + Double(i) * 0.01, width: 0.1, height: 0.1), 0.85, "car")
+            ])
+        }
+        XCTAssertEqual(frame3[0].age, 10)
         XCTAssertEqual(frame3[0].trackID, trackID)
         XCTAssertEqual(frame3[0].timeSinceUpdate, 0)
 
-        // Now track is confirmed (age >= 3, timeSinceUpdate == 0)
-        // Project 1.5s forward (dt = 1/15, so 1.5s = 22.5 steps -> 22 steps)
+        // Now track is confirmed (age >= 3, timeSinceUpdate == 0) with strong rightward velocity
+        // Project 1.5s forward
         let predictedBox = byteTracker.predictedBoundingBox(for: trackID, horizonSeconds: 1.5)
         XCTAssertNotNil(predictedBox, "Confirmed track should return predicted box")
 
         guard let predicted = predictedBox else { return }
-        // Current box center: ~(0.445, 0.515), velocity: ~(0.02/frame * 15 = 0.3/s, 0.03/frame * 15 = 0.45/s)
-        // After 1.5s: cx ≈ 0.445 + 0.3*1.5 = 0.895 (but clamped laterally)
-        // Lateral velocity (vx) ≈ 0.3 normalized/s -> clamped to 0.005 (stationary object clamp)
-        // So predicted cx should be near current cx + 0.005*1.5 ≈ 0.445 + 0.0075 = 0.4525
-        // Longitudinal velocity (vy) ≈ 0.45 normalized/s -> not clamped
-        // So predicted cy should be near 0.515 + 0.45*1.5 = 1.19 (but box height 0.1, so minY = cy - 0.05)
-        // Actually, let's verify the box moved forward (cy increased = y increased = downward in top-origin)
-        XCTAssertGreaterThan(predicted.midY, frame3[0].boundingBox.midY, "Predicted box should move forward (downward in top-origin)")
-        XCTAssertGreaterThan(predicted.midX, frame3[0].boundingBox.midX - 0.02, "Predicted box lateral movement should be clamped to small value")
+        // With vx ≈ 0.3 normalized/s (0.02/frame * 15), effectiveVx = 0.3 (within ±0.45 cap)
+        // Projected shift = 0.3 * 1.5 = 0.45 normalized units
+        // Predicted midX MUST be significantly rightward of current (> 0.10 shift)
+        XCTAssertGreaterThan(predicted.midX, frame3[0].boundingBox.midX + 0.10, "Predicted box MUST project significant rightward motion (>= 0.10)")
+        XCTAssertGreaterThan(predicted.midY, frame3[0].boundingBox.midY, "Predicted box MUST move forward (downward in top-origin)")
 
         // Size should be preserved
         XCTAssertEqual(predicted.width, frame3[0].boundingBox.width, accuracy: 0.02, "Width should be preserved in projection")
@@ -369,126 +366,99 @@ final class ByteTrackerTests: XCTestCase {
     func testFilterVehiclesByLane_PromotesCutInVehicle_RejectsParallelVehicle() {
         let cameraManager = CameraManager()
         let frameSize = CGSize(width: 1280, height: 720)
+        let tracker = ByteTracker()
 
-        // Adjacent vehicle in left lane (midX ≈ 0.30) at bottomYFromTop = 0.65 (y=0.35 in Vision)
-        // Moving laterally RIGHTWARD toward ego lane center (0.52)
-        let cutInBox = CGRect(x: 0.25, y: 0.35, width: 0.1, height: 0.2) // midX=0.30, bottomYFromTop=0.65
+        // Feed 10 consecutive frames of BOTH vehicles (matching existing test pattern for Kalman convergence):
+        // - Motorbike merging laterally (x: 0.22->0.24->0.26->...->0.40, 0.02/frame)
+        // - Parallel stationary car (x: 0.25, y: 0.25)
+        var trackedVehicles: [TrackedVehicle] = []
+        for i in 0..<10 {
+            let motorbikeX = 0.22 + Double(i) * 0.02  // 0.22, 0.24, 0.26, ..., 0.40
+            let detections = [
+                (CGRect(x: motorbikeX, y: 0.35, width: 0.06, height: 0.15), Float(0.8), "motorbike"),
+                (CGRect(x: 0.25, y: 0.25, width: 0.1, height: 0.2), Float(0.8), "car")
+            ]
+            trackedVehicles = tracker.update(detections: detections)
+        }
+        // Verify both tracks confirmed (age >= 3, timeSinceUpdate == 0)
+        let cutInTrack = trackedVehicles.first { $0.label == "motorbike" }
+        let parallelTrack = trackedVehicles.first { $0.label == "car" }
+        XCTAssertNotNil(cutInTrack, "Cut-in motorbike track must exist")
+        XCTAssertNotNil(parallelTrack, "Parallel car track must exist")
+        guard let cutIn = cutInTrack, let parallel = parallelTrack else { return }
+        XCTAssertGreaterThanOrEqual(cutIn.age, 3, "Cut-in track should be confirmed (age >= 3)")
+        XCTAssertEqual(cutIn.timeSinceUpdate, 0, "Cut-in track must be actively tracked")
+        XCTAssertGreaterThanOrEqual(parallel.age, 3, "Parallel track should be confirmed (age >= 3)")
+        XCTAssertEqual(parallel.timeSinceUpdate, 0, "Parallel track must be actively tracked")
 
-        // Parallel vehicle in left lane (midX ≈ 0.30) NOT moving laterally
-        let parallelBox = CGRect(x: 0.25, y: 0.25, width: 0.1, height: 0.2) // midX=0.30, bottomYFromTop=0.75 (higher up)
-
-        // Create tracked vehicles that simulate the cut-in and parallel tracks
-        // Cut-in track: established with rightward velocity
-        let cutInTrack = TrackedVehicle(
-            trackID: 10,
-            boundingBox: cutInBox,
-            confidence: 0.8,
-            label: "car",
-            age: 5,
-            timeSinceUpdate: 0,
-            isHighConfidence: true
-        )
-
-        // Parallel track: established with near-zero lateral velocity
-        let parallelTrack = TrackedVehicle(
-            trackID: 11,
-            boundingBox: parallelBox,
-            confidence: 0.8,
-            label: "car",
-            age: 5,
-            timeSinceUpdate: 0,
-            isHighConfidence: true
-        )
+        // Final frame position (after 10 frames: i=9, x=0.40, midX=0.43, bottomYFromTop=0.65)
+        let cutInBox = CGRect(x: 0.37, y: 0.35, width: 0.06, height: 0.15)  // midX=0.40, bottomYFromTop=0.65
+        let parallelBox = CGRect(x: 0.25, y: 0.25, width: 0.1, height: 0.2)  // midX=0.30, bottomYFromTop=0.75
 
         let candidates = [
-            (cutInBox, Float(0.8), "car"),
+            (cutInBox, Float(0.8), "motorbike"),
             (parallelBox, Float(0.8), "car")
         ]
-        let trackedVehicles = [cutInTrack, parallelTrack]
 
-        // Mock the byteTracker's predictedBoundingBox for these tracks
-        // We can't easily mock internal state, so we test the logic by checking
-        // that the method correctly identifies cut-in vs parallel based on predicted trajectory
+        // Use the same tracker for prediction (has both tracks with unique IDs)
+        let result = cameraManager.filterVehiclesByLane(candidates, trackedVehicles: trackedVehicles, laneOffset: 0.02, frameSize: frameSize, tracker: tracker)
 
-        // Actually, since we can't inject mock predicted boxes, we test the
-        // integration by verifying the filter logic with real byteTracker tracks.
-        // For this unit test, we verify the promotion logic directly.
+        // Cut-in motorbike MUST be promoted to inROI:
+        // 1. Predicted 1.5s box enters ego lane (predictedMidX moves rightward toward center 0.52)
+        // 2. Moving laterally inward (vx >= 0.03 toward center)
+        // 3. Approaching (bottomYFromTop = 0.65 >= 0.55)
+        XCTAssertEqual(result.inROI.count, 1, "Cut-in motorbike MUST be promoted to inROI")
+        XCTAssertEqual(result.inROI.first?.2, "motorbike", "Promoted vehicle must be the cut-in motorbike")
 
-        let result = cameraManager.filterVehiclesByLane(candidates, trackedVehicles: trackedVehicles, laneOffset: 0.02, frameSize: frameSize)
-
-        // The cut-in vehicle should be promoted to inROI because:
-        // 1. Its predicted 1.5s box enters ego lane (predictedMidX moves toward center)
-        // 2. It's moving laterally inward (vx >= 0.03)
-        // 3. It's approaching (bottomYFromTop >= 0.55)
-        // The parallel vehicle should stay in outOfROI
-
-        // Note: With real ByteTracker, the cut-in track would need actual rightward velocity
-        // established over multiple frames. This test verifies the filter logic structure.
-        // The actual promotion will be tested in integration tests with real tracked sequences.
-
-        // For now, verify both are outOfROI by default (static ROI doesn't include left lane at midX=0.30)
-        // The cut-in promotion requires the tracked vehicle to have actual lateral velocity
-        XCTAssertEqual(result.outOfROI.count, 2, "Both vehicles start in adjacent lane (outOfROI by static ROI)")
+        // Parallel car MUST stay in outOfROI (no lateral velocity, static ROI doesn't include left lane)
+        XCTAssertEqual(result.outOfROI.count, 1, "Parallel car MUST remain in outOfROI")
+        XCTAssertEqual(result.outOfROI.first?.2, "car", "Out-of-ROI vehicle must be the parallel car")
     }
 
-    /// Integration test: Simulate a motorbike cutting in from left lane over multiple frames
+    /// Integration test: Simulate a motorbike cutting in from left lane over 10 frames
     /// and verify it gets promoted to inROI via predictive cut-in detection
     func testFilterVehiclesByLane_CutInMotorbikePromotedOverMultipleFrames() async throws {
         let cameraManager = CameraManager()
         let frameSize = CGSize(width: 1280, height: 720)
+        let cutInTracker = ByteTracker()
 
-        // Simulate a motorbike track moving from left lane into ego lane
-        // Frame 1-3: Establish track in left lane (midX ~0.30) using the test's byteTracker directly
+        // Simulate a motorbike track moving from left lane into ego lane over 10 frames
+        // x: 0.22 -> 0.24 -> 0.26 -> ... -> 0.40 (clear rightward lateral velocity, 0.02/frame)
         var trackedVehicles: [TrackedVehicle] = []
-        for i in 1...3 {
-            let x = 0.28 + Double(i) * 0.01  // Slowly moving right: 0.29, 0.30, 0.31
+        for i in 0..<10 {
+            let x = 0.22 + Double(i) * 0.02  // 0.22, 0.24, 0.26, ..., 0.40
             let detections = [(CGRect(x: x, y: 0.35, width: 0.06, height: 0.15), Float(0.8), "motorbike")]
-            trackedVehicles = byteTracker.update(detections: detections)
+            trackedVehicles = cutInTracker.update(detections: detections)
         }
 
-        // Verify track is confirmed (age >= 3)
+        // Verify track is confirmed (age >= 3) with rightward velocity
         guard let track = trackedVehicles.first else { return }
         XCTAssertGreaterThanOrEqual(track.age, 3, "Track should be confirmed (age >= 3)")
-        XCTAssertEqual(track.timeSinceUpdate, 0)
+        XCTAssertEqual(track.timeSinceUpdate, 0, "Track must be actively tracked")
         let trackID = track.trackID
 
-        // Frame 4: Vehicle continues moving rightward (cut-in) - midX = 0.35
-        let cutInBox = CGRect(x: 0.32, y: 0.35, width: 0.06, height: 0.15) // midX=0.35, bottomYFromTop=0.65
-        let detections4 = [(cutInBox, Float(0.8), "motorbike")]
-        trackedVehicles = byteTracker.update(detections: detections4)
+        // Final frame: vehicle at x=0.40 (midX=0.43), bottomYFromTop=0.65
+        let cutInBox = CGRect(x: 0.37, y: 0.35, width: 0.06, height: 0.15)
 
-        // Verify track has rightward velocity
-        guard let updatedTrack = trackedVehicles.first(where: { $0.trackID == trackID }) else { return }
-        XCTAssertEqual(updatedTrack.trackID, trackID)
-
-        // Get predicted box at 1.5s horizon
-        let predictedBox = byteTracker.predictedBoundingBox(for: trackID, horizonSeconds: 1.5)
-        XCTAssertNotNil(predictedBox, "Confirmed cut-in track should have predicted box")
-
+        // Get predicted box at 1.5s horizon - MUST project rightward into ego lane
+        let predictedBox = cutInTracker.predictedBoundingBox(for: trackID, horizonSeconds: 1.5)
+        XCTAssertNotNil(predictedBox, "Confirmed cut-in track MUST have predicted box")
         guard let predicted = predictedBox else { return }
-        // Predicted box should be further right (toward ego lane center)
-        XCTAssertGreaterThan(predicted.midX, cutInBox.midX, "Predicted box should project rightward motion")
+        XCTAssertGreaterThan(predicted.midX, cutInBox.midX, "Predicted box MUST project rightward motion")
 
-        // Now test filterVehiclesByLane with this track
+        // Test filterVehiclesByLane with this cut-in track
         let candidates = [(cutInBox, Float(0.8), "motorbike")]
-        let result = cameraManager.filterVehiclesByLane(candidates, trackedVehicles: trackedVehicles, laneOffset: 0.02, frameSize: frameSize)
+        let result = cameraManager.filterVehiclesByLane(candidates, trackedVehicles: trackedVehicles, laneOffset: 0.02, frameSize: frameSize, tracker: cutInTracker)
 
-        // The cut-in motorbike should be promoted to inROI because:
-        // 1. Predicted 1.5s box enters ego lane corridor
-        // 2. Moving laterally inward (vx >= 0.03 toward center)
+        // Cut-in motorbike MUST be promoted to inROI:
+        // 1. Predicted 1.5s box enters ego lane corridor (predictedMidX >= leftEdge)
+        // 2. Moving laterally inward (vx >= 0.03 toward center 0.52)
         // 3. Approaching (bottomYFromTop = 0.65 >= 0.55)
-        // Note: Motorbikes are NOT multi-track, so static ROI requires centerInside.
-        // But predictive cut-in overrides this for encroaching vehicles.
-        if result.inROI.count == 1 {
-            XCTAssertEqual(result.inROI.first?.2, "motorbike", "Cut-in motorbike should be promoted to inROI")
-        } else {
-            // If not promoted yet (velocity not strong enough), verify it's in outOfROI
-            // The test documents expected behavior; actual promotion depends on Kalman velocity estimation
-            XCTAssertEqual(result.outOfROI.count, 1, "Motorbike in outOfROI if cut-in not yet detected")
-        }
+        XCTAssertEqual(result.inROI.count, 1, "Cut-in motorbike MUST be promoted to inROI")
+        XCTAssertEqual(result.inROI.first?.2, "motorbike", "Promoted vehicle MUST be the cut-in motorbike")
     }
 
-    /// Test that lateral velocity clamping prevents stationary roadside objects from drifting
+    /// Test that lateral velocity deadband prevents stationary roadside objects from drifting
     func testByteTracker_LateralVelocityClamp_PreventsStationaryDrift() {
         // Establish a stationary track (no lateral movement)
         _ = byteTracker.update(detections: [(CGRect(x: 0.20, y: 0.50, width: 0.1, height: 0.1), 0.85, "car")])
@@ -502,8 +472,9 @@ final class ByteTrackerTests: XCTestCase {
         XCTAssertNotNil(predictedBox)
 
         guard let predicted = predictedBox else { return }
-        // Lateral position should barely change (clamped to ±0.005/s * 1.5s = ±0.0075)
+        // Lateral velocity |vx| < 0.01 normalized/s -> deadband sets effective vx = 0
+        // Lateral position should not change (effective vx = 0 * 1.5s = 0)
         XCTAssertEqual(predicted.midX, frame3[0].boundingBox.midX, accuracy: 0.01,
-                       "Stationary object lateral drift should be clamped to ~0.0075 over 1.5s")
+                       "Stationary object lateral drift should be zero (deadband |vx| < 0.01)")
     }
 }

@@ -1261,13 +1261,16 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
     ///   - trackedVehicles: Active tracked vehicles with trackIDs (from ByteTracker) for cut-in prediction
     ///   - laneOffset: Ego-lane center offset from frame center (0.5)
     ///   - frameSize: Camera frame size for dynamic lane edge interpolation
+    ///   - tracker: ByteTracker instance to use for trajectory prediction (defaults to self.byteTracker)
     /// - Returns: Tuple of (inROI, outOfROI) vehicle candidates
     internal func filterVehiclesByLane(
         _ candidates: [(CGRect, Float, String)],
         trackedVehicles: [TrackedVehicle],
         laneOffset: Double,
-        frameSize: CGSize
+        frameSize: CGSize,
+        tracker: ByteTracker? = nil
     ) -> (inROI: [(CGRect, Float, String)], outOfROI: [(CGRect, Float, String)]) {
+        let byteTracker = tracker ?? self.byteTracker
         var inROI: [(CGRect, Float, String)] = []
         var outOfROI: [(CGRect, Float, String)] = []
 
