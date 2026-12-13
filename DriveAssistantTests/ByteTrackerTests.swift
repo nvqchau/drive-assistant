@@ -477,4 +477,110 @@ final class ByteTrackerTests: XCTestCase {
         XCTAssertEqual(predicted.midX, frame3[0].boundingBox.midX, accuracy: 0.01,
                        "Stationary object lateral drift should be zero (deadband |vx| < 0.01)")
     }
+
+    // MARK: - New Anti-Cheat Tests for Issue #15 Extensions
+
+    /// Test that predictedBoundingBox projects expanding height (vh > 0) for an approaching vehicle
+    /// and clamps extreme expansion at 1.5x of current size.
+    func testByteTracker_PredictedBoundingBox_ProjectsSizeExpansionAndClampsAt1_5x() {
+        // Establish a track with 10 frames of an APPROACHING vehicle (moving down/forward)
+        // y decreases in Vision coords = moving toward camera -> bottomYFromTop increases
+        // Feed detections where box grows (approaching) - both width and height increase slightly
+        var frame10: [TrackedVehicle] = []
+        let trackID: Int
+        do {
+            let frame1 = byteTracker.update(detections: [
+                (CGRect(x: 0.50, y: 0.30, width: 0.08, height: 0.08), 0.85, "car")  // far
+            ])
+            trackID = frame1[0].trackID
+            XCTAssertEqual(frame1[0].age, 1)
+        }
+        // 9 more frames: vehicle approaches, box grows (y decreases in Vision = moves down in top-origin)
+        // x stays ~0.50, y: 0.30 -> 0.25 -> 0.20 ... box height: 0.08 -> 0.10 -> 0.12
+        // width also grows slightly: 0.08 -> 0.09 -> 0.10 (approaching vehicle gets wider too)
+        for i in 1..<10 {
+            let y = 0.30 - Double(i) * 0.01  // 0.29, 0.28, ... 0.21 (moving toward camera)
+            let h = 0.08 + Double(i) * 0.01  // 0.09, 0.10, ... 0.17 (growing)
+            let w = 0.08 + Double(i) * 0.002 // 0.082, 0.084, ... 0.098 (slow width growth)
+            frame10 = byteTracker.update(detections: [
+                (CGRect(x: 0.50, y: y, width: w, height: h), 0.85, "car")
+            ])
+        }
+        XCTAssertEqual(frame10[0].age, 10)
+        XCTAssertEqual(frame10[0].trackID, trackID)
+        XCTAssertEqual(frame10[0].timeSinceUpdate, 0)
+
+        let currentBox = frame10[0].boundingBox
+        let currentW = currentBox.width
+        let currentH = currentBox.height
+
+        // Project 1.5s forward - should expand but clamp at 1.5x
+        let predictedBox = byteTracker.predictedBoundingBox(for: trackID, horizonSeconds: 1.5)
+        XCTAssertNotNil(predictedBox, "Confirmed approaching track should have predicted box")
+        guard let predicted = predictedBox else { return }
+
+        // Width/height should expand (vehicle approaching) but clamped at 1.5x
+        XCTAssertGreaterThan(predicted.width, currentW, "Width should expand for approaching vehicle (vw > 0)")
+        XCTAssertLessThanOrEqual(predicted.width, currentW * 1.5 + 0.001, "Width expansion clamped at 1.5x")
+        XCTAssertGreaterThan(predicted.height, currentH, "Height should expand for approaching vehicle (vh > 0)")
+        XCTAssertLessThanOrEqual(predicted.height, currentH * 1.5 + 0.001, "Height expansion clamped at 1.5x")
+    }
+
+    /// Test that filterVehiclesByLane rejects a fast-approaching parallel vehicle with minor lateral jitter
+    /// (|vx| < |vy| * 0.25) while promoting a genuine lateral cut-in vehicle.
+    func testFilterVehiclesByLane_RejectsFastParallelWithJitter_PromotesGenuineCutIn() {
+        let cameraManager = CameraManager()
+        let frameSize = CGSize(width: 1280, height: 720)
+        let tracker = ByteTracker()
+
+        // Track 1: GENUINE CUT-IN - motorbike merging laterally with clear inward velocity
+        // x: 0.22 -> 0.24 -> 0.26 -> ... -> 0.40 (0.02/frame lateral, vy ~ 0.01/frame)
+        // |vx| = 0.3 normalized/s, |vy| = 0.15 normalized/s -> |vx| >= |vy| * 0.25 (0.3 >= 0.0375) PASS
+        var cutInTrackedVehicles: [TrackedVehicle] = []
+        for i in 0..<10 {
+            let motorbikeX = 0.22 + Double(i) * 0.02
+            let motorbikeY = 0.35 + Double(i) * 0.01
+            let detections = [
+                (CGRect(x: motorbikeX, y: motorbikeY, width: 0.06, height: 0.15), Float(0.8), "motorbike")
+            ]
+            cutInTrackedVehicles = tracker.update(detections: detections)
+        }
+
+        // Track 2: FAST PARALLEL with minor lateral jitter (same tracker to avoid ID collision)
+        // x: 0.30 -> 0.302 -> 0.298 -> ... (tiny jitter ~0.002/frame = 0.03 normalized/s)
+        // y: 0.35 -> 0.30 -> 0.25 ... (fast approach vy ~ -0.5 normalized/s)
+        // |vx| ~ 0.03, |vy| ~ 0.5 -> |vx| < |vy| * 0.25 (0.03 < 0.125) FAIL - should be rejected
+        var parallelTrackedVehicles: [TrackedVehicle] = []
+        let jitterX: [Double] = [0.30, 0.302, 0.298, 0.301, 0.299, 0.302, 0.298, 0.30, 0.299, 0.30]
+        for i in 0..<10 {
+            let parallelY = 0.35 - Double(i) * 0.01  // Fast approach
+            let detections = [
+                (CGRect(x: jitterX[i], y: parallelY, width: 0.1, height: 0.2), Float(0.8), "car")
+            ]
+            parallelTrackedVehicles = tracker.update(detections: detections)
+        }
+
+        // Final positions after 10 frames each
+        // cut-in: x≈0.40, y≈0.45 -> midX=0.43, bottomYFromTop=0.60
+        // parallel: x≈0.30, y≈0.25 -> midX=0.35, bottomYFromTop=0.75
+        let cutInBox = CGRect(x: 0.40, y: 0.45, width: 0.06, height: 0.15)
+        let parallelBox = CGRect(x: 0.30, y: 0.25, width: 0.1, height: 0.2)
+
+        let candidates = [
+            (cutInBox, Float(0.8), "motorbike"),
+            (parallelBox, Float(0.8), "car")
+        ]
+
+        // Use tracker which has both tracks (cut-in track ID and parallel track ID)
+        let trackedVehicles = cutInTrackedVehicles + parallelTrackedVehicles
+        let result = cameraManager.filterVehiclesByLane(candidates, trackedVehicles: trackedVehicles, laneOffset: 0.02, frameSize: frameSize, tracker: tracker)
+
+        // Genuine cut-in motorbike MUST be promoted to inROI
+        XCTAssertEqual(result.inROI.count, 1, "Genuine cut-in motorbike MUST be promoted to inROI")
+        XCTAssertEqual(result.inROI.first?.2, "motorbike", "Promoted vehicle must be the cut-in motorbike")
+
+        // Fast parallel car with minor jitter MUST stay in outOfROI
+        XCTAssertEqual(result.outOfROI.count, 1, "Fast parallel car with jitter MUST remain in outOfROI")
+        XCTAssertEqual(result.outOfROI.first?.2, "car", "Out-of-ROI vehicle must be the parallel car")
+    }
 }

@@ -394,6 +394,7 @@ public final class ByteTracker {
     /// Returns the Kalman-predicted bounding box at `t + horizonSeconds` for a given track.
     /// Only projects for confirmed tracks (age >= 3, timeSinceUpdate == 0).
     /// Clamps lateral velocity to prevent stationary roadside objects from drifting into the ego lane.
+    /// Projects bounding-box size rates (vw, vh) clamped to [0.7x, 1.5x] of current size.
     /// - Parameters:
     ///   - trackID: The track ID to project
     ///   - horizonSeconds: Time horizon in seconds (e.g., 1.5 for 1.5s projection)
@@ -415,6 +416,8 @@ public final class ByteTracker {
         // State: [cx, cy, w, h, vx, vy, vw, vh]
         let vx = x[4]
         let vy = x[5]
+        let vw = x[6]
+        let vh = x[7]
 
         // Stationary noise deadband + realistic physical cap:
         // - Objects with |vx| < 0.01 normalized/s (jitter) project 0.0 lateral drift
@@ -425,14 +428,18 @@ public final class ByteTracker {
         // Project forward
         let projectedCx = x[0] + effectiveVx * horizonSeconds
         let projectedCy = x[1] + vy * horizonSeconds
-        let w = max(0.001, x[2])
-        let h = max(0.001, x[3])
+        let currentW = max(0.001, x[2])
+        let currentH = max(0.001, x[3])
+
+        // Project size rates with clamping to [0.7x, 1.5x] of current size
+        let projectedW = min(currentW * 1.5, max(currentW * 0.7, currentW + vw * horizonSeconds))
+        let projectedH = min(currentH * 1.5, max(currentH * 0.7, currentH + vh * horizonSeconds))
 
         return CGRect(
-            x: projectedCx - w/2,
-            y: projectedCy - h/2,
-            width: w,
-            height: h
+            x: projectedCx - projectedW/2,
+            y: projectedCy - projectedH/2,
+            width: projectedW,
+            height: projectedH
         )
     }
 

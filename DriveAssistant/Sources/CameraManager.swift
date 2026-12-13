@@ -951,13 +951,16 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         // Run ByteTracker on hood-filtered detections (preserves track IDs through low-conf dips)
         let trackedVehicles = byteTracker.update(detections: hoodFiltered)
 
-        // Keep only active tracks (timeSinceUpdate == 0) for lane filtering and lead selection
-        let activeTracks = trackedVehicles.filter { $0.timeSinceUpdate == 0 }
-        let activeDetections = activeTracks.map { ($0.boundingBox, $0.confidence, $0.label) }
+        // Allow existing leadVehicleTrackID to coast up to 3 missed frames (timeSinceUpdate <= 3)
+        // using Kalman prediction, while new target acquisition requires timeSinceUpdate == 0.
+        let usableTracks = trackedVehicles.filter { track in
+            track.timeSinceUpdate == 0 || (leadVehicleTrackID != nil && track.trackID == leadVehicleTrackID! && track.timeSinceUpdate <= 3)
+        }
+        let activeDetections = usableTracks.map { ($0.boundingBox, $0.confidence, $0.label) }
 
         // Filter vehicles by lane membership (dynamic lanes or static ROI fallback)
         // Includes predictive cut-in detection using 1.5s Kalman trajectory projection
-        let filtered = filterVehiclesByLane(activeDetections, trackedVehicles: activeTracks, laneOffset: laneOffset, frameSize: cameraFrameSize)
+        let filtered = filterVehiclesByLane(activeDetections, trackedVehicles: usableTracks, laneOffset: laneOffset, frameSize: cameraFrameSize)
         let inROI = filtered.inROI
         let outOfROI = filtered.outOfROI
 
@@ -966,8 +969,8 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
             self.outOfROIVehicles = outOfROI
         }
 
-        // Build inROITracks: active tracks whose bounding boxes are in inROI
-        let inROITracks = activeTracks.filter { track in
+        // Build inROITracks: usable tracks whose bounding boxes are in inROI
+        let inROITracks = usableTracks.filter { track in
             inROI.contains { $0.0 == track.boundingBox }
         }
 
@@ -1330,14 +1333,20 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
             // If not already in lane, check if an adjacent vehicle's 1.5s predicted trajectory
             // enters the ego lane while moving laterally inward and approaching.
             if !isInLane {
-                // Find the tracked vehicle matching this candidate by IoU
+                // Find the tracked vehicle matching this candidate:
+                // 1. Exact boundingBox match first
+                // 2. Fall back to IoU >= 0.3
                 var matchedTrack: TrackedVehicle?
-                var bestIoU: CGFloat = 0
-                for track in trackedVehicles {
-                    let iou = intersectionOverUnion(track.boundingBox, box)
-                    if iou > bestIoU && iou >= 0.3 {
-                        bestIoU = iou
-                        matchedTrack = track
+                if let exactMatch = trackedVehicles.first(where: { $0.boundingBox == box }) {
+                    matchedTrack = exactMatch
+                } else {
+                    var bestIoU: CGFloat = 0
+                    for track in trackedVehicles {
+                        let iou = intersectionOverUnion(track.boundingBox, box)
+                        if iou > bestIoU && iou >= 0.3 {
+                            bestIoU = iou
+                            matchedTrack = track
+                        }
                     }
                 }
 
@@ -1363,6 +1372,11 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
                     let lateralShift = predictedMidX - currentMidX  // Positive = rightward, negative = leftward
                     let lateralVelocity = lateralShift / 1.5  // normalized/s
 
+                    // Longitudinal velocity (vy) from vertical shift over 1.5s
+                    let currentBottomYFromTop = bottomYFromTop
+                    let longitudinalShift = predictedBottomYFromTop - currentBottomYFromTop  // Positive = downward/approaching
+                    let longitudinalVelocity = longitudinalShift / 1.5  // normalized/s
+
                     // Moving laterally inward toward lane center
                     let movingInward: Bool
                     if isLeftOfLaneCenter {
@@ -1371,10 +1385,15 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
                         movingInward = lateralVelocity <= -0.03  // Moving leftward toward center
                     }
 
+                    // Genuine inward lateral angle: |vx| >= abs(vy) * 0.25
+                    // Prevents false cut-in promotions on gentle highway curves where minor lateral jitter
+                    // accompanies fast forward motion.
+                    let genuineInwardAngle = abs(lateralVelocity) >= abs(longitudinalVelocity) * 0.25
+
                     // Approaching (bottomYFromTop >= 0.55)
                     let isApproaching = bottomYFromTop >= 0.55
 
-                    if predictedInEgoLane && movingInward && isApproaching {
+                    if predictedInEgoLane && movingInward && genuineInwardAngle && isApproaching {
                         isInLane = true  // Promote to inROI
                     }
                 }
