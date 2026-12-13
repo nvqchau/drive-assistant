@@ -368,7 +368,9 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         DispatchQueue.main.async {
             self.hasValidCameraBrightness = false
             self.isLowLightScene = false
+            self.trackingLock.lock()
             self.leadVehicleTrackID = nil
+            self.trackingLock.unlock()
             self.byteTracker.reset()
         }
     }
@@ -468,7 +470,9 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         // Reset ByteTracker so stale tracks never leak across video replays
         byteTracker.reset()
         DispatchQueue.main.async {
+            self.trackingLock.lock()
             self.leadVehicleTrackID = nil
+            self.trackingLock.unlock()
             self.leadVehicleBox = nil
             self.leadVehicleDistance = nil
             self.leadVehicleConfidence = 0
@@ -480,10 +484,14 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
     /// Test-only helper to simulate leadVehicleTrackID change via Combine publisher
     internal func setLeadVehicleTrackIDForTest(_ id: Int?) {
         if Thread.isMainThread {
+            self.trackingLock.lock()
             self.leadVehicleTrackID = id
+            self.trackingLock.unlock()
         } else {
             DispatchQueue.main.sync {
+                self.trackingLock.lock()
                 self.leadVehicleTrackID = id
+                self.trackingLock.unlock()
             }
         }
     }
@@ -816,7 +824,9 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
             // Reset ByteTracker on thermal recovery
             byteTracker.reset()
             DispatchQueue.main.async {
+                self.trackingLock.lock()
                 self.leadVehicleTrackID = nil
+                self.trackingLock.unlock()
             }
             Task { await diagnostics?.record(type: "thermal_recovery_tracking_reset", details: "state=\(String(describing: state))") }
         }
@@ -1003,7 +1013,9 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
                 self.leadVehicleDistance = nil
                 self.leadVehicleBox = nil
                 self.leadVehicleConfidence = 0
+                self.trackingLock.lock()
                 self.leadVehicleTrackID = nil
+                self.trackingLock.unlock()
             }
             return
         }
@@ -1026,7 +1038,9 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
             self.leadVehicleDistance = distance
             self.leadVehicleBox = smoothedBox
             self.leadVehicleConfidence = selectedTrack.confidence
+            self.trackingLock.lock()
             self.leadVehicleTrackID = selectedTrack.trackID
+            self.trackingLock.unlock()
         }
     }
 

@@ -692,5 +692,38 @@ final class ByteTrackerTests: XCTestCase {
         )
         XCTAssertFalse(usable.contains { $0.trackID == 9 }, "Unlocked coasting track MUST be excluded from usable when no current lead")
         XCTAssertEqual(selectedLead?.trackID, 11, "With no current lead, closest inROI track (11) becomes lead")
+
+        // --- Case 6: Closer inROI track preempts coasting lead (timeSinceUpdate=1) ---
+        // Lead at y=0.50 (bottomYFromTop=0.50), active inROI at y=0.25 (bottomYFromTop=0.75)
+        // 0.75 > 0.50 + 0.06 => preempt condition met
+        func makeTrackedVehiclesForPreemption(leadY: CGFloat, activeY: CGFloat, leadTimeSinceUpdate: Int) -> [TrackedVehicle] {
+            let leadTrack = TrackedVehicle(
+                trackID: 7,
+                boundingBox: CGRect(x: 0.45, y: leadY, width: 0.15, height: 0.25),
+                confidence: 0.9,
+                label: "car",
+                age: 10,
+                timeSinceUpdate: leadTimeSinceUpdate,
+                isHighConfidence: true
+            )
+            let activeTrack = TrackedVehicle(
+                trackID: 11,
+                boundingBox: CGRect(x: 0.55, y: activeY, width: 0.12, height: 0.18),
+                confidence: 0.85,
+                label: "car",
+                age: 8,
+                timeSinceUpdate: 0,
+                isHighConfidence: true
+            )
+            return [leadTrack, activeTrack]
+        }
+        let inROITrackIDsPreemption = Set([11])
+        (usable, selectedLead) = cameraManager.selectUsableAndLeadTrack(
+            from: makeTrackedVehiclesForPreemption(leadY: 0.50, activeY: 0.25, leadTimeSinceUpdate: 1),
+            currentLeadID: 7,
+            inROITrackIDs: inROITrackIDsPreemption
+        )
+        XCTAssertTrue(usable.contains { $0.trackID == 7 }, "Coasting lead at timeSinceUpdate=1 MUST stay in usable")
+        XCTAssertEqual(selectedLead?.trackID, 11, "Closer inROI track (11, bottomYFromTop=0.75) MUST preempt coasting lead (7, bottomYFromTop=0.50)")
     }
 }
