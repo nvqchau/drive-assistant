@@ -26,6 +26,7 @@
 - Filters detections to a narrowed static forward-road trapezoid: top `x = 0.42–0.58` (width `0.16`), bottom `x = 0.29–0.71` (width `0.42`) in normalized video space.
 - **Strict left-edge filter:** For boxes with `midX < 0.5 + laneOffset`, only center/bottom-center inside ROI is accepted (edge overlap disabled) to reject oncoming/storefront detections; emits `oncoming_lane_suspect` diagnostic with midX, confidence, laneOffset.
 - **Dynamic ROI override:** When lane detection is confident, the vehicle filter polygon snaps to detected lane edges for tighter relevance.
+- **Predictive cut-in trajectory detection (Issue #15):** 1.5 s Kalman forward projection (`predictedBoundingBox`) for confirmed tracks (age ≥ 3, `timeSinceUpdate == 0`). Adjacent vehicles with lateral velocity `|vx| ≥ 0.03` normalized/s toward ego lane center and approaching (`bottomYFromTop ≥ 0.55`) whose 1.5 s predicted box intersects the ego lane are promoted to in-ROI **0.5–1.0 s earlier** than static ROI alone. Stationary noise deadband (`|vx| < 0.01` → `effectiveVx = 0`) prevents roadside objects from false lateral drift; physical cap `±0.45` normalized/s.
 - Estimates distance from class-specific assumed physical widths (`car`: `1.8 m`, `truck`/`bus`: `2.5 m`, `motorbike`: `0.75 m`) divided by smoothed bounding-box width, then applies user calibration factor and hood offset.
 - Smooths distance with EMA (`α = 0.3`), derives closing speed/TTC from `0.5 s` rolling history.
 - **TTC critical threshold:** Critical alerts only fire when GPS speed ≥ `25 km/h` (prevents false criticals at standstill); below `25 km/h` uses distance `< 3.5 m` gate instead.
@@ -164,6 +165,7 @@
 ### 4. Active Safety & Desk Testing Tools
 * **Forward Collision Warning (FCW) & Stop-and-Go:** Time-to-Collision (`TTC < 1.8s` over 3 consecutive frames) critical alerts plus stationary lead-vehicle departure detection (`≥ 1.8m` movement after `2.5s` stop).
 * **Lane Departure Warning System (LDWS):** Speed-gated (`≥ 50 km/h` configurable) drift detection with low-pitched double chime (`220 Hz`) and pulsing HUD rails.
+* **Predictive Cut-In Detection (Issue #15):** 1.5 s Kalman trajectory projection for confirmed vehicle tracks (`ByteTracker.predictedBoundingBox`). Motorcycles/cars merging laterally into the ego lane (`|vx| ≥ 0.03` normalized/s toward center, approaching `bottomYFromTop ≥ 0.55`) are locked and warned **0.5–1.0 s earlier** than static ROI alone. Deadband `|vx| < 0.01` suppresses stationary noise; velocity cap `±0.45` normalized/s for physical realism.
 * **Dashcam Video Replay Mode:** Pick any recorded `.mp4`/`.mov` dashcam video from the iOS Photo Library via `PhotosPicker` in Settings; renders full-screen behind HUD overlays with one-tap **Stop Replay** HUD button; runs the full dual-model AI pipeline at 15 FPS with an interactive simulated speed slider (`0–120 km/h`).
 * **3-Tier Auto Day/Night Theme & HUD Mirror:** Switches automatically via live camera luminance EV, NOAA solar elevation twilight, and local clock, plus Windshield Mirror Mode and Eco Black HUD.
 
