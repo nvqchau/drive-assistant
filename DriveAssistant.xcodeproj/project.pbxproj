@@ -11,6 +11,8 @@
 		4261DC906FEE40CFB19E1F328D9114A0 /* SpeedCameraStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4261DC906FEE40CFB19E1F328D9114A1 /* SpeedCameraStore.swift */; };
 		PREDRIVECH0000000000000001 /* PreDriveCheckEvaluator.swift in Sources */ = {isa = PBXBuildFile; fileRef = PREDRIVECH0000000000000002 /* PreDriveCheckEvaluator.swift */; };
 		PREDRIVESE0000000000000003 /* PreDriveSetupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = PREDRIVESE0000000000000004 /* PreDriveSetupView.swift */; };
+		TRIPSUMMARYSTORE000000000002 /* TripSummaryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = TRIPSUMMARYSTORE000000000001 /* TripSummaryStore.swift */; };
+		TRIPSUMMARYVIEW0000000000002 /* TripSummaryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = TRIPSUMMARYVIEW0000000000001 /* TripSummaryView.swift */; };
 		985632FCBCFD4A6CB59C3F365FB68685 /* vn_speed_cameras.json in Resources */ = {isa = PBXBuildFile; fileRef = 985632FCBCFD4A6CB59C3F365FB68686 /* vn_speed_cameras.json */; };
 		6FB61FF6DCB9424897D9B54F0F1422C1 /* SpeedCameraTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6FB61FF6DCB9424897D9B54F0F1422C2 /* SpeedCameraTests.swift */; };
 		000000000000000000000012 /* DriveAssistantModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000009 /* DriveAssistantModel.swift */; };
@@ -43,6 +45,7 @@
 		NEW1234567890123456789012 /* ByteTracker.swift in Sources */ = {isa = PBXBuildFile; fileRef = NEW1234567890123456789013 /* ByteTracker.swift */; };
 		NEW1234567890123456789014 /* ByteTrackerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = NEW1234567890123456789015 /* ByteTrackerTests.swift */; };
 		HEADLIGHTREM000000000000000001 /* HeadlightReminderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = HEADLIGHTREM000000000000000002 /* HeadlightReminderTests.swift */; };
+		TRIPSUMMARYTESTS000000000002 /* TripSummaryStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = TRIPSUMMARYTESTS000000000001 /* TripSummaryStoreTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -90,8 +93,11 @@
 		NEW1234567890123456789013 /* ByteTracker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveAssistant/Sources/ByteTracker.swift; sourceTree = SOURCE_ROOT; };
 		NEW1234567890123456789015 /* ByteTrackerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveAssistantTests/ByteTrackerTests.swift; sourceTree = SOURCE_ROOT; };
 		HEADLIGHTREM000000000000000002 /* HeadlightReminderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveAssistantTests/HeadlightReminderTests.swift; sourceTree = SOURCE_ROOT; };
+		TRIPSUMMARYTESTS000000000001 /* TripSummaryStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveAssistantTests/TripSummaryStoreTests.swift; sourceTree = SOURCE_ROOT; };
 		PREDRIVECH0000000000000002 /* PreDriveCheckEvaluator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveAssistant/Sources/PreDriveCheckEvaluator.swift; sourceTree = SOURCE_ROOT; };
 		PREDRIVESE0000000000000004 /* PreDriveSetupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveAssistant/Sources/PreDriveSetupView.swift; sourceTree = SOURCE_ROOT; };
+		TRIPSUMMARYSTORE000000000001 /* TripSummaryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveAssistant/Sources/TripSummaryStore.swift; sourceTree = SOURCE_ROOT; };
+		TRIPSUMMARYVIEW0000000000001 /* TripSummaryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveAssistant/Sources/TripSummaryView.swift; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -143,6 +149,8 @@
 				NEW1234567890123456789013 /* ByteTracker.swift */,
 				PREDRIVECH0000000000000002 /* PreDriveCheckEvaluator.swift */,
 				PREDRIVESE0000000000000004 /* PreDriveSetupView.swift */,
+				TRIPSUMMARYSTORE000000000001 /* TripSummaryStore.swift */,
+				TRIPSUMMARYVIEW0000000000001 /* TripSummaryView.swift */,
 			);
 			path = Sources;
 			sourceTree = SOURCE_ROOT;
@@ -178,6 +186,7 @@
 				6FB61FF6DCB9424897D9B54F0F1422C2 /* SpeedCameraTests.swift */,
 				NEW1234567890123456789015 /* ByteTrackerTests.swift */,
 				HEADLIGHTREM000000000000000002 /* HeadlightReminderTests.swift */,
+				TRIPSUMMARYTESTS000000000001 /* TripSummaryStoreTests.swift */,
 			);
 			name = DriveAssistantTests;
 			sourceTree = "<group>";
@@ -305,6 +314,8 @@
 				NEW1234567890123456789012 /* ByteTracker.swift in Sources */,
 				PREDRIVECH0000000000000001 /* PreDriveCheckEvaluator.swift in Sources */,
 				PREDRIVESE0000000000000003 /* PreDriveSetupView.swift in Sources */,
+				TRIPSUMMARYSTORE000000000002 /* TripSummaryStore.swift in Sources */,
+				TRIPSUMMARYVIEW0000000000002 /* TripSummaryView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -321,6 +332,7 @@
 				357059DEE8352D5C368240BC /* BusinessLogicCoverageTests.swift in Sources */,
 				6FB61FF6DCB9424897D9B54F0F1422C1 /* SpeedCameraTests.swift in Sources */,
 				NEW1234567890123456789014 /* ByteTrackerTests.swift in Sources */,
+				TRIPSUMMARYTESTS000000000002 /* TripSummaryStoreTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

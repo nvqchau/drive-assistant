@@ -289,6 +289,7 @@ struct SettingsView: View {
                     Toggle(model.usesVietnamese ? "Nhắc bật đèn khi trời tối" : "Headlight Reminder", isOn: $model.headlightReminderEnabled)
                     Toggle(model.usesVietnamese ? "Nhận diện biển báo tốc độ" : "Speed Sign Recognition", isOn: $model.enableSpeedSignRecognition)
                     Toggle(model.usesVietnamese ? "Cảnh báo camera phạt nguội" : "Speed Camera Alerts", isOn: $model.speedCameraAlertsEnabled)
+                    Toggle(model.usesVietnamese ? "Tự động hiện tóm tắt sau khi đỗ xe" : "Auto-Show Trip Summary After Parking", isOn: $model.autoShowPostTripSummary)
                 }
             } label: {
                 Label(model.usesVietnamese ? "Cảnh báo chung" : "General Alerts", systemImage: "bell.fill")
@@ -555,6 +556,9 @@ struct SettingsView: View {
         }
     }
 
+    @State private var showTripSummary = false
+    @State private var tripSummaryReport: TripSummaryReport?
+
     private var replayDiagnosticsSection: some View {
         VStack(spacing: 16) {
             // Prominent Dashcam Video Replay Action Card
@@ -635,6 +639,70 @@ struct SettingsView: View {
                     .font(.headline)
             }
 
+            // Trip Summary - Current Session
+            GroupBox {
+                VStack(spacing: 12) {
+                    HStack {
+                        Text(model.usesVietnamese ? "Tóm tắt hành trình hiện tại" : "Current Trip Summary")
+                            .font(.headline)
+                        Spacer()
+                    }
+
+                    if let report = model.tripSummary.currentTrip {
+                        VStack(spacing: 8) {
+                            HStack {
+                                Text(model.usesVietnamese ? "Quãng đường: \(String(format: "%.1f km", report.totalDistanceMeters / 1000))" : "Distance: \(String(format: "%.1f km", report.totalDistanceMeters / 1000))")
+                                Spacer()
+                                Text(model.usesVietnamese ? "Tốc độ tối đa: \(Int(report.maxSpeedKMPH)) km/h" : "Max Speed: \(Int(report.maxSpeedKMPH)) km/h")
+                            }
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+
+                            HStack {
+                                Text(model.usesVietnamese ? "AI Health: \(Int(report.aiHealthBadge.overallScore))%" : "AI Health: \(Int(report.aiHealthBadge.overallScore))%")
+                                Spacer()
+                                Text(model.usesVietnamese ? "Sự kiện: \(report.eventPins.count)" : "Events: \(report.eventPins.count)")
+                            }
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+
+                            Button {
+                                tripSummaryReport = report
+                                showTripSummary = true
+                            } label: {
+                                Label(model.usesVietnamese ? "Xem tóm tắt hành trình" : "View Trip Summary", systemImage: "doc.text.magnifyingglass")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.borderedProminent)
+                        }
+                    } else {
+                        Text(model.usesVietnamese ? "Chưa có dữ liệu hành trình. Bắt đầu lái xe để ghi nhận." : "No trip data yet. Start driving to record.")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 8)
+
+                            if model.tripSummary.isTripActive {
+                                Text(model.usesVietnamese ? "Đang ghi nhận hành trình..." : "Recording trip...")
+                                    .font(.caption)
+                                    .foregroundColor(.blue)
+                            }
+                        Button {
+                            tripSummaryReport = model.tripSummary.currentTrip
+                            showTripSummary = true
+                        } label: {
+                            Label(model.usesVietnamese ? "Xem tóm tắt (chưa hoàn tất)" : "View Summary (incomplete)", systemImage: "doc.text.magnifyingglass")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(true)
+                    }
+                }
+            } label: {
+                Label(model.usesVietnamese ? "Tóm tắt hành trình" : "Trip Summary", systemImage: "chart.line.uptrend.xyaxis")
+                    .font(.headline)
+            }
+
             // Daily Log Files Browser
             GroupBox {
                 VStack(spacing: 12) {
@@ -668,7 +736,8 @@ struct SettingsView: View {
                                 log: log,
                                 usesVietnamese: model.usesVietnamese,
                                 onExport: { await exportDailyLog(log) },
-                                onDelete: { logToDelete = log; showDeleteLogConfirmation = true }
+                                onDelete: { logToDelete = log; showDeleteLogConfirmation = true },
+                                onViewSummary: { await loadTripSummaryFromLog(log) }
                             )
                         }
                     }
@@ -676,6 +745,11 @@ struct SettingsView: View {
             } label: {
                 Label(model.usesVietnamese ? "Nhật ký hàng ngày" : "Daily Logs", systemImage: "doc.text.fill")
                     .font(.headline)
+            }
+        }
+        .sheet(isPresented: $showTripSummary) {
+            if let report = tripSummaryReport {
+                TripSummaryView(report: report)
             }
         }
     }
@@ -700,6 +774,16 @@ struct SettingsView: View {
             await loadDailyLogFiles()
         } catch {
             print("Failed to delete daily log file: \(error)")
+        }
+    }
+
+    private func loadTripSummaryFromLog(_ log: DailyLogFileInfo) async {
+        do {
+            let report = try await TripSummaryStore.buildReport(from: log.url)
+            tripSummaryReport = report
+            showTripSummary = true
+        } catch {
+            print("Failed to load trip summary from log: \(error)")
         }
     }
 }
@@ -836,6 +920,7 @@ private struct DailyLogFileRow: View {
     let usesVietnamese: Bool
     let onExport: () async -> Void
     let onDelete: () -> Void
+    let onViewSummary: () async -> Void
 
     var body: some View {
         HStack(spacing: 12) {
@@ -852,6 +937,18 @@ private struct DailyLogFileRow: View {
             }
 
             Spacer()
+
+            Button {
+                Task { await onViewSummary() }
+            } label: {
+                Image(systemName: "doc.text.magnifyingglass")
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(.purple)
+                    .frame(width: 36, height: 36)
+                    .background(Color.purple.opacity(0.1))
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+            }
+            .buttonStyle(.plain)
 
             Button {
                 Task { await onExport() }

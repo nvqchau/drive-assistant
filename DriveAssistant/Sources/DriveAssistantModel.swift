@@ -174,6 +174,7 @@ final class DriveAssistantModel: ObservableObject {
     let location = LocationManager()
     private let alerts = AlertManager()
     let speedCameraStore = SpeedCameraStore()
+    let tripSummary = TripSummaryStore.shared
     private var cancellables = Set<AnyCancellable>()
     private var smoothedDistance: Double?
     private let distanceEMAAlpha = 0.3
@@ -259,6 +260,9 @@ final class DriveAssistantModel: ObservableObject {
 
     // Speed camera alerts enabled toggle (persisted via AppStorage)
     @AppStorage("speedCameraAlertsEnabled") var speedCameraAlertsEnabled: Bool = true
+
+    // Trip Summary auto-show after parking (persisted via AppStorage)
+    @AppStorage("autoShowPostTripSummary") var autoShowPostTripSummary: Bool = false
 
     var safeDistance: Double { max(5, speedKMPH / 3.6 * timeHeadway) }
 
@@ -422,6 +426,7 @@ final class DriveAssistantModel: ObservableObject {
             .sink { [weak self] location in
                 self?.speedCameraStore.update(with: location)
                 self?.checkSpeedCameraAlert(location: location)
+                self?.tripSummary.updateLocation(location, speedLimitKMPH: self?.detectedSpeedLimit.map(Double.init))
                 // Trigger Tier 3 Overpass auto-learning on valid GPS updates
                 Task { await self?.speedCameraStore.learnFromOverpassIfNeeded(around: location) }
             }
@@ -511,6 +516,77 @@ final class DriveAssistantModel: ObservableObject {
             .sink { [weak self] active in
                 if active {
                     self?.alerts.playLaneDepartureAlert(speak: self?.voiceAlertsEnabled ?? false)
+                    self?.tripSummary.recordLDWSDeparture()
+                }
+            }
+            .store(in: &cancellables)
+
+        // Lane lock status for trip summary
+        laneDetector.$isLaneDetectionActive
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] isLocked in
+                self?.tripSummary.recordLaneLock(isLocked: isLocked)
+            }
+            .store(in: &cancellables)
+
+        // Target switch detection for trip summary
+        camera.$leadVehicleTrackID
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] newTrackID in
+                guard let self, let newTrackID else { return }
+                if self.lastLeadTrackIDForSwitch != nil && newTrackID != self.lastLeadTrackIDForSwitch {
+                    self.tripSummary.recordTargetSwitch()
+                }
+                self.lastLeadTrackIDForSwitch = newTrackID
+            }
+            .store(in: &cancellables)
+
+        // Oncoming suspect detection for trip summary
+        diagnostics.eventPublisher
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] event in
+                if event.type == "oncoming_lane_suspect" {
+                    self?.tripSummary.recordOncomingSuspect()
+                }
+            }
+            .store(in: &cancellables)
+
+        // TSR events for trip summary
+        camera.trafficSignDetector.$detectedSpeedLimit
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] limit in
+                if limit != nil {
+                    self?.tripSummary.recordTSRConfirmed()
+                }
+            }
+            .store(in: &cancellables)
+
+        camera.trafficSignDetector.$didClearSpeedLimitEvent
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] eventDate in
+                guard let self, eventDate != nil else { return }
+                self.tripSummary.recordTSRMissed()
+            }
+            .store(in: &cancellables)
+
+        camera.trafficSignDetector.$detectedSpeedLimit
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] limit in
+                if let limit {
+                    self?.tripSummary.recordTSRChange(limitKMPH: Double(limit))
+                }
+            }
+            .store(in: &cancellables)
+
+        // Cut-in detection for trip summary
+        diagnostics.eventPublisher
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] event in
+                if event.type == "cut_in_detected" || event.type == "cut_in_promoted" {
+                    self?.tripSummary.recordCutIn()
                 }
             }
             .store(in: &cancellables)
@@ -724,6 +800,7 @@ final class DriveAssistantModel: ObservableObject {
 
     func start() {
         Task { await diagnostics.record(type: "session_started", orientation: String(describing: UIDevice.current.orientation)) }
+        tripSummary.startTrip()
         camera.start()
         camera.setHorizonFilterEnabled(true)  // Always enable horizon filter for background auto-calibration
         location.start()
@@ -735,6 +812,7 @@ final class DriveAssistantModel: ObservableObject {
 
     func stop() {
         Task { await diagnostics.record(type: "session_stopped", speedKMPH: speedKMPH, distanceMeters: distance, isDangerous: isDangerous, orientation: String(describing: UIDevice.current.orientation)) }
+        tripSummary.endTrip()
         camera.stop()
         location.stop()
         motion.stop()
@@ -846,6 +924,12 @@ final class DriveAssistantModel: ObservableObject {
         alertState = state
         isDangerous = state == .critical
         Task { await diagnostics.record(type: "alert_state_changed", speedKMPH: speedKMPH, distanceMeters: distance, isDangerous: isDangerous, orientation: String(describing: UIDevice.current.orientation), details: "state=\(String(describing: state)), closingSpeedMPS=\(closingSpeedMPS), ttc=\(timeToCollision.map { String($0) } ?? "nil")") }
+
+        if state == .critical {
+            tripSummary.recordCriticalFCW()
+        } else if state == .warning {
+            tripSummary.recordFCWWarning()
+        }
     }
 
     /// Stop-and-Go (Lead Vehicle Departure) alert
