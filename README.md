@@ -135,6 +135,7 @@
 - **Tactile stepper controls** replace finicky sliders for high-frequency calibration: `calibrationFactor` (±0.05), `hoodOffsetMeters` (±0.1 m), `laneCenterOffsetX` (±0.01), `overspeedToleranceKmh` (±1 km/h), `ldwsMinSpeedKmh` (±5 km/h) — large 36×36 pt `−`/`+` buttons flanking a bold monospaced readout, usable one-handed on windshield mount.
 - **Daily Diagnostic Log Browser:** In Replay & Diagnostics pane, lists saved daily log files (`DriveAssistant-yyyy-MM-dd.jsonl`) with date, event count, file size; one-tap export/share (wraps into standard `DriveAssistant-Export-<date>.json` payload) and swipe-to-delete, alongside existing quick export/clear-all.
 - **Dashcam Video Replay** promoted as prominent primary action card at top of Replay & Diagnostics pane.
+- **Post-Trip Safety Scorecard & Summary View (`TripSummaryView`):** After a trip ≥ 1.0 km and parking > 90 s, auto-offers a scrollable summary sheet (when `autoShowPostTripSummary == true`, default `false`). Features: bilingual 0–100 Safety Score card with weighted event counters (FCW critical, LDWS, overspeed, TSR misses), `MapKit` route polyline with color-coded `TripEventPin` markers (tap to inspect speed/distance/limit at that spot), `Swift Charts` speed-vs-limit timeline with limit line overlay, and AI Health badge showing `dynamicLaneLockRatio` %, `targetSwitchCount`, `oncomingSuspectCount`, TSR accuracy. Manual "View Trip Summary" button always accessible in Settings and Daily Log Browser. Historical trip reports buildable from any saved `DriveAssistant-yyyy-MM-dd.jsonl` daily log file via `TripSummaryStore.buildReport(from:)`.
 - Settings expose: Distance rule, calibration factor, hood offset, lane center offset, time headway, road condition, language (VI/EN), voice alerts, LDWS enable + speed threshold, display theme, mirror mode, Eco HUD, glass effect, horizon guide (defaults off for clean HUD), out-of-lane vehicles, mount calibration save/reset, and **Pre-Drive System Check** button to re-open the 3-step setup wizard anytime.
 - **TSR Settings:** "Speed Sign Recognition" toggle (default on) + "Overspeed tolerance" slider `0–10 km/h`.
 - **Stop-and-Go Settings:** "Lead Vehicle Departure Alert" toggle (default on).
@@ -258,7 +259,7 @@ xcodebuild test \
 ---
 
 ### Testing & Code Coverage
-- **170 unit tests** across 12 suites: `BusinessLogicCoverageTests`, `ByteTrackerTests`, `ConcurrencyTests`, `FCWAndStopAndGoTests`, `HeadlightReminderTests`, `LaneAndMotionTests`, `RoadMetadataParsingTests`, `SpeedCameraTests`, `TT38AndTSRPrecedenceTests`, `TrafficSignDetectorProcessObservationsTests`, `VideoReplayTests`, `VisionFixtureTests`.
+- **204 unit tests** across 13 suites: `BusinessLogicCoverageTests`, `ByteTrackerTests`, `ConcurrencyTests`, `FCWAndStopAndGoTests`, `HeadlightReminderTests`, `LaneAndMotionTests`, `RoadMetadataParsingTests`, `SpeedCameraTests`, `TT38AndTSRPrecedenceTests`, `TrafficSignDetectorProcessObservationsTests`, `TripSummaryStoreTests`, `VideoReplayTests`, `VisionFixtureTests`.
 - **Key coverage tests (`BusinessLogicCoverageTests`):**
   - `TC01`: Manual speed sign tap clear → reverts to TT38 statutory
   - `TC02`: 3-tier auto display theme fallback (camera → astronomical → clock)
