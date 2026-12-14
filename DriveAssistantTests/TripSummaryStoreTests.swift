@@ -189,6 +189,17 @@ final class TripSummaryStoreTests: XCTestCase {
         await diagnostics.record(type: "tsr_state", speedKMPH: 55, distanceMeters: 5000, isDangerous: false, orientation: "portrait", details: "P127_confirmed")
         await diagnostics.record(type: "cut_in_detected", speedKMPH: 58, distanceMeters: 5500, isDangerous: true, orientation: "portrait", details: "trackID=12")
 
+        // Record ldws_debug events for lane lock ratio calculation
+        // dynamic=true (lane locked) and dynamic=false (lane unlocked)
+        await diagnostics.record(type: "ldws_debug", speedKMPH: 72, distanceMeters: 0, isDangerous: false, orientation: "portrait", details: "dynamic=true")
+        await diagnostics.record(type: "ldws_debug", speedKMPH: 72, distanceMeters: 0, isDangerous: false, orientation: "portrait", details: "dynamic=false")
+
+        // Two speed-bearing events separated by 1.0s at 72 km/h (20 m/s)
+        // Distance = 20 m/s * 1.0 s = 20 meters
+        await diagnostics.record(type: "heartbeat", speedKMPH: 72, distanceMeters: 0, isDangerous: false, orientation: "portrait", details: "periodic")
+        try await Task.sleep(nanoseconds: 1_100_000_000)  // ~1.1s delay to ensure dt >= 1.0s
+        await diagnostics.record(type: "heartbeat", speedKMPH: 72, distanceMeters: 0, isDangerous: false, orientation: "portrait", details: "periodic")
+
         // Wait for async file writes to complete
         try await Task.sleep(nanoseconds: 500_000_000)
 
@@ -214,7 +225,12 @@ final class TripSummaryStoreTests: XCTestCase {
         XCTAssertGreaterThan(report.maxSpeedKMPH, 0, "Should track max speed from event.speedKMPH")
         XCTAssertEqual(report.maxSpeedKMPH, 85.0, accuracy: 0.1, "Max speed should be 85 from overspeed_alert")
         XCTAssertFalse(report.speedSamples.isEmpty, "Should generate speedSamples from event.speedKMPH every 5s")
-        XCTAssertGreaterThan(report.totalDistanceMeters, 0, "Should track distance from event.distanceMeters")
+
+        // Verify lane lock ratio from ldws_debug events (1 true, 1 false = 50%)
+        XCTAssertEqual(report.dynamicLaneLockRatio, 0.5, accuracy: 0.01, "Should compute lane lock ratio from ldws_debug dynamic=true/false")
+
+        // Verify distance integration: 72 km/h = 20 m/s * 1.0s dt = 20m (minimum 15m with dt clamping)
+        XCTAssertGreaterThanOrEqual(report.totalDistanceMeters, 15.0, "Should integrate distance from speedKMPH * dt (72 km/h * 1s = 20m)")
 
         // Cleanup
         try FileManager.default.removeItem(at: latestLog.url)

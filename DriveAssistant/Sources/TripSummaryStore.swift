@@ -469,6 +469,10 @@ final class TripSummaryStore: ObservableObject {
         var lastBreadcrumbTime: Date?
         var lastSpeedSampleTime: Date?
 
+        // For distance integration from speedKMPH * dt
+        var prevTimestamp: Date?
+        var prevSpeedKMPH: Double = 0
+
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
 
@@ -530,6 +534,16 @@ final class TripSummaryStore: ObservableObject {
                 case "ldws_mode_changed":
                     // LDWS mode change - could track but not a countable event
                     break
+                case "ldws_debug":
+                    // Parse dynamic lane lock state from ldws_debug events
+                    let details = event.details ?? ""
+                    if details.contains("dynamic=true") || details.contains("dynamic=false") {
+                        totalLaneFrames += 1
+                        if details.contains("dynamic=true") {
+                            laneLockFrames += 1
+                        }
+                    }
+                    break
                 case "target_switched_track_id":
                     targetSwitchCount += 1
                     if let speedKMPH = event.speedKMPH {
@@ -583,10 +597,15 @@ final class TripSummaryStore: ObservableObject {
                     break
                 }
 
-                // Track distance and breadcrumbs from location-based events
-                // Note: DiagnosticEvent doesn't have location, so we use distanceMeters for distance tracking
-                if let distanceMeters = event.distanceMeters, distanceMeters > 0 {
-                    totalDistanceMeters = distanceMeters // Cumulative from DiagnosticsLogStore
+                // Integrate distance from speedKMPH * dt (not event.distanceMeters which is lead-vehicle gap)
+                if let speedKMPH = event.speedKMPH, speedKMPH > 0 {
+                    if let prevTs = prevTimestamp {
+                        let dt = min(30.0, max(0.0, event.timestamp.timeIntervalSince(prevTs)))
+                        let distance = (prevSpeedKMPH / 3.6) * dt // prevSpeedKMPH km/h -> m/s * dt
+                        totalDistanceMeters += distance
+                    }
+                    prevTimestamp = event.timestamp
+                    prevSpeedKMPH = speedKMPH
                 }
             }
         }
