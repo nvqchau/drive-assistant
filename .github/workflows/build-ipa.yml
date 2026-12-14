@@ -53,11 +53,14 @@ jobs:
             TAG="${GITHUB_REF_FULL#refs/tags/v}"
             /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $TAG" "$PLIST"
             APP_VERSION="${TAG}-b${BUILD_NUM}"
+            TAG_NUM="${TAG}"
           else
             APP_VERSION="1.0-b${BUILD_NUM}"
+            TAG_NUM="1.0"
           fi
 
           echo "APP_VERSION=$APP_VERSION" >> $GITHUB_OUTPUT
+          echo "TAG_NUM=$TAG_NUM" >> $GITHUB_OUTPUT
           echo "Set CFBundleVersion=$BUILD_NUM, CFBundleShortVersionString=$([[ "$GITHUB_REF_FULL" == refs/tags/v* ]] && echo "${GITHUB_REF_FULL#refs/tags/v}" || echo "1.0"), APP_VERSION=$APP_VERSION"
 
       - name: Build Release App (Unsigned)
@@ -158,8 +161,11 @@ jobs:
             TEST_MSG="${PASSED} Passed, ${FAILED} Failed"
           fi
 
-          # Version badge from APP_VERSION (e.g., "1.0-b42" or "2.1.0-b42")
-          APP_VER="${{ steps.version.outputs.APP_VERSION }}"
+          # Version badge: TAG_NUM (Build BUILD_NUM) e.g., "1.0 (Build 125)"
+          TAG_NUM="${{ steps.version.outputs.TAG_NUM }}"
+          if [ -z "$TAG_NUM" ]; then TAG_NUM="1.0"; fi
+          BUILD_NUM="${{ github.run_number }}"
+          VER_LABEL="${TAG_NUM} (Build ${BUILD_NUM})"
 
           mkdir -p /tmp/badge-repo
           cd /tmp/badge-repo
@@ -191,11 +197,11 @@ jobs:
           {
             "schemaVersion": 1,
             "label": "Version",
-            "message": "v${APP_VER}",
+            "message": "${VER_LABEL}",
             "color": "blue"
           }
           EOF
 
           git add coverage.json tests.json version.json
-          git commit -m "chore: update coverage badge to ${COV}%, tests badge to ${TEST_MSG}, version badge to v${APP_VER}"
+          git commit -m "chore: update coverage badge to ${COV}%, tests badge to ${TEST_MSG}, version badge to ${VER_LABEL}"
           git push origin badges --force
