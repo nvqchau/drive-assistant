@@ -158,6 +158,9 @@ jobs:
             TEST_MSG="${PASSED} Passed, ${FAILED} Failed"
           fi
 
+          # Version badge from APP_VERSION (e.g., "1.0-b42" or "2.1.0-b42")
+          APP_VER="${{ steps.version.outputs.APP_VERSION }}"
+
           mkdir -p /tmp/badge-repo
           cd /tmp/badge-repo
           git init
@@ -184,6 +187,15 @@ jobs:
           }
           EOF
 
-          git add coverage.json tests.json
-          git commit -m "chore: update coverage badge to ${COV}% and tests badge to ${TEST_MSG}"
+          cat <<EOF > version.json
+          {
+            "schemaVersion": 1,
+            "label": "Version",
+            "message": "v${APP_VER}",
+            "color": "blue"
+          }
+          EOF
+
+          git add coverage.json tests.json version.json
+          git commit -m "chore: update coverage badge to ${COV}%, tests badge to ${TEST_MSG}, version badge to v${APP_VER}"
           git push origin badges --force

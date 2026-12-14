@@ -1,6 +1,7 @@
 # DriveAssistant — Vietnam-Aware AI Dashcam & ADAS for iOS
 
 [![Build DriveAssistant IPA](https://github.com/nvqchau/drive-assistant/actions/workflows/build-ipa.yml/badge.svg)](https://github.com/nvqchau/drive-assistant/actions/workflows/build-ipa.yml)
+![Version](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/nvqchau/drive-assistant/badges/version.json)
 ![Platform](https://img.shields.io/badge/Platform-iOS_16.0%2B-000000?logo=apple&logoColor=white)
 ![Swift](https://img.shields.io/badge/Swift-5.7%2B-F05138?logo=swift&logoColor=white)
 ![CoreML](https://img.shields.io/badge/CoreML-Traffic--86--Class_%7C_UFLDv2-34C759?logo=apple&logoColor=white)
