@@ -487,11 +487,22 @@ final class TripSummaryStore: ObservableObject {
                     maxSpeedKMPH = speedKMPH
                 }
 
+                // Parse lat/lon from event.details if present
+                let eventCoordinate = extractCoordinateFromDetails(event.details) ?? lastLocation?.coordinate
+
                 // Record speed sample every 5s for Swift Charts timeline
                 if let speedKMPH = event.speedKMPH {
                     if lastSpeedSampleTime == nil || event.timestamp.timeIntervalSince(lastSpeedSampleTime!) >= 5.0 {
                         speedSamples.append(SpeedSample(timestamp: event.timestamp, speedKMPH: speedKMPH, limitKMPH: nil))
                         lastSpeedSampleTime = event.timestamp
+                    }
+                }
+
+                // Add breadcrumb from parsed coordinate (throttle to every 5s like live recording)
+                if let coord = eventCoordinate, coord.latitude != 0 || coord.longitude != 0 {
+                    if lastBreadcrumbTime == nil || event.timestamp.timeIntervalSince(lastBreadcrumbTime!) >= 5.0 {
+                        routeBreadcrumbs.append(CodableCoordinate(coord))
+                        lastBreadcrumbTime = event.timestamp
                     }
                 }
 
@@ -501,17 +512,42 @@ final class TripSummaryStore: ObservableObject {
                     let details = event.details ?? ""
                     if details.contains("state=critical") {
                         criticalFCWCount += 1
+                        if let speedKMPH = event.speedKMPH,
+                           let coord = eventCoordinate {
+                            eventPins.append(TripEventPin(
+                                id: UUID(),
+                                timestamp: event.timestamp,
+                                coordinate: CodableCoordinate(coord),
+                                kind: .fcwCritical,
+                                speedKMPH: speedKMPH,
+                                limitKMPH: nil,
+                                metadata: [:]
+                            ))
+                        }
                     } else if details.contains("state=warning") {
                         fcwWarningCount += 1
+                        if let speedKMPH = event.speedKMPH,
+                           let coord = eventCoordinate {
+                            eventPins.append(TripEventPin(
+                                id: UUID(),
+                                timestamp: event.timestamp,
+                                coordinate: CodableCoordinate(coord),
+                                kind: .fcwWarning,
+                                speedKMPH: speedKMPH,
+                                limitKMPH: nil,
+                                metadata: [:]
+                            ))
+                        }
                     }
                 case "overspeed_alert":
                     overspeedEventCount += 1
                     if let speedKMPH = event.speedKMPH,
-                       let limit = extractSpeedLimitFromDetails(event.details) {
+                       let limit = extractSpeedLimitFromDetails(event.details),
+                       let coord = eventCoordinate {
                         eventPins.append(TripEventPin(
                             id: UUID(),
                             timestamp: event.timestamp,
-                            coordinate: CodableCoordinate(lastLocation?.coordinate ?? CLLocationCoordinate2D()),
+                            coordinate: CodableCoordinate(coord),
                             kind: .overspeed,
                             speedKMPH: speedKMPH,
                             limitKMPH: limit,
@@ -520,11 +556,12 @@ final class TripSummaryStore: ObservableObject {
                     }
                 case "ldws_departure_alert":
                     ldwsDepartureCount += 1
-                    if let speedKMPH = event.speedKMPH {
+                    if let speedKMPH = event.speedKMPH,
+                       let coord = eventCoordinate {
                         eventPins.append(TripEventPin(
                             id: UUID(),
                             timestamp: event.timestamp,
-                            coordinate: CodableCoordinate(lastLocation?.coordinate ?? CLLocationCoordinate2D()),
+                            coordinate: CodableCoordinate(coord),
                             kind: .ldwsDeparture,
                             speedKMPH: speedKMPH,
                             limitKMPH: nil,
@@ -546,11 +583,12 @@ final class TripSummaryStore: ObservableObject {
                     break
                 case "target_switched_track_id":
                     targetSwitchCount += 1
-                    if let speedKMPH = event.speedKMPH {
+                    if let speedKMPH = event.speedKMPH,
+                       let coord = eventCoordinate {
                         eventPins.append(TripEventPin(
                             id: UUID(),
                             timestamp: event.timestamp,
-                            coordinate: CodableCoordinate(lastLocation?.coordinate ?? CLLocationCoordinate2D()),
+                            coordinate: CodableCoordinate(coord),
                             kind: .trackerSwitch,
                             speedKMPH: speedKMPH,
                             limitKMPH: nil,
@@ -559,11 +597,12 @@ final class TripSummaryStore: ObservableObject {
                     }
                 case "oncoming_lane_suspect":
                     oncomingSuspectCount += 1
-                    if let speedKMPH = event.speedKMPH {
+                    if let speedKMPH = event.speedKMPH,
+                       let coord = eventCoordinate {
                         eventPins.append(TripEventPin(
                             id: UUID(),
                             timestamp: event.timestamp,
-                            coordinate: CodableCoordinate(lastLocation?.coordinate ?? CLLocationCoordinate2D()),
+                            coordinate: CodableCoordinate(coord),
                             kind: .oncomingSuspect,
                             speedKMPH: speedKMPH,
                             limitKMPH: nil,
@@ -578,11 +617,12 @@ final class TripSummaryStore: ObservableObject {
                         tsrMissedCount += 1
                     }
                 case "cut_in_detected", "cut_in_promoted":
-                    if let speedKMPH = event.speedKMPH {
+                    if let speedKMPH = event.speedKMPH,
+                       let coord = eventCoordinate {
                         eventPins.append(TripEventPin(
                             id: UUID(),
                             timestamp: event.timestamp,
-                            coordinate: CodableCoordinate(lastLocation?.coordinate ?? CLLocationCoordinate2D()),
+                            coordinate: CodableCoordinate(coord),
                             kind: .cutIn,
                             speedKMPH: speedKMPH,
                             limitKMPH: nil,
@@ -595,6 +635,11 @@ final class TripSummaryStore: ObservableObject {
                 default:
                     // Unknown event type - ignore
                     break
+                }
+
+                // Update lastLocation from parsed coordinate for fallback
+                if let coord = eventCoordinate {
+                    lastLocation = CLLocation(latitude: coord.latitude, longitude: coord.longitude)
                 }
 
                 // Integrate distance from speedKMPH * dt (not event.distanceMeters which is lead-vehicle gap)
@@ -653,6 +698,33 @@ final class TripSummaryStore: ObservableObject {
                let limit = Double(parts[1].trimmingCharacters(in: .whitespaces)) {
                 return limit
             }
+        }
+        return nil
+    }
+
+    /// Extracts coordinate from event.details string if present.
+    /// Expected format: "lat=16.4637, lon=107.5909" or similar key=value pairs.
+    private static func extractCoordinateFromDetails(_ details: String?) -> CLLocationCoordinate2D? {
+        guard let details = details else { return nil }
+        var lat: Double?
+        var lon: Double?
+
+        let components = details.split(separator: ",")
+        for comp in components {
+            let parts = comp.split(separator: "=")
+            if parts.count == 2 {
+                let key = parts[0].trimmingCharacters(in: .whitespaces)
+                let value = parts[1].trimmingCharacters(in: .whitespaces)
+                if key == "lat", let v = Double(value) {
+                    lat = v
+                } else if key == "lon", let v = Double(value) {
+                    lon = v
+                }
+            }
+        }
+
+        if let lat = lat, let lon = lon {
+            return CLLocationCoordinate2D(latitude: lat, longitude: lon)
         }
         return nil
     }

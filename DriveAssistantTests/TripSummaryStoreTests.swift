@@ -384,8 +384,15 @@ final class TripSummaryStoreTests: XCTestCase {
             )
         )
 
+        // Test Vietnamese localization
+        try renderTripSummaryView(report: report, usesVietnamese: true)
+        // Test English localization
+        try renderTripSummaryView(report: report, usesVietnamese: false)
+    }
+
+    private func renderTripSummaryView(report: TripSummaryReport, usesVietnamese: Bool) throws {
         // Mount TripSummaryView in UIHostingController inside UIWindow
-        let hostingController = UIHostingController(rootView: TripSummaryView(report: report))
+        let hostingController = UIHostingController(rootView: TripSummaryView(report: report, usesVietnamese: usesVietnamese))
         let window = UIWindow(frame: UIScreen.main.bounds)
         window.rootViewController = hostingController
         window.makeKeyAndVisible()
@@ -399,15 +406,15 @@ final class TripSummaryStoreTests: XCTestCase {
 
         // Verify view hierarchy loaded
         let view = hostingController.view!
-        XCTAssertFalse(view.isHidden, "View should not be hidden")
-        XCTAssertGreaterThan(view.bounds.width, 0, "View should have non-zero width")
-        XCTAssertGreaterThan(view.bounds.height, 0, "View should have non-zero height")
+        XCTAssertFalse(view.isHidden, "View should not be hidden (\(usesVietnamese ? "VN" : "EN"))")
+        XCTAssertGreaterThan(view.bounds.width, 0, "View should have non-zero width (\(usesVietnamese ? "VN" : "EN"))")
+        XCTAssertGreaterThan(view.bounds.height, 0, "View should have non-zero height (\(usesVietnamese ? "VN" : "EN"))")
 
         // Verify CALayer is visible
         let layer = view.layer
-        XCTAssertFalse(layer.isHidden, "Root layer should not be hidden")
-        XCTAssertGreaterThan(layer.bounds.width, 0, "Layer should have non-zero width")
-        XCTAssertGreaterThan(layer.bounds.height, 0, "Layer should have non-zero height")
+        XCTAssertFalse(layer.isHidden, "Root layer should not be hidden (\(usesVietnamese ? "VN" : "EN"))")
+        XCTAssertGreaterThan(layer.bounds.width, 0, "Layer should have non-zero width (\(usesVietnamese ? "VN" : "EN"))")
+        XCTAssertGreaterThan(layer.bounds.height, 0, "Layer should have non-zero height (\(usesVietnamese ? "VN" : "EN"))")
 
         // Cleanup
         window.isHidden = true

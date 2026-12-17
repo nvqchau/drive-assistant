@@ -649,7 +649,7 @@ struct ContentView: View {
         .sheet(isPresented: $model.isSettingsPresented) { SettingsView(model: model) }
         .sheet(isPresented: $model.tripSummaryShouldShowPostTripSummary) {
             if let report = model.tripSummary.currentTrip {
-                TripSummaryView(report: report)
+                TripSummaryView(report: report, usesVietnamese: model.usesVietnamese)
             }
         }
         .statusBarHidden(true)

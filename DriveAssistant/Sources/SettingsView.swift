@@ -749,7 +749,7 @@ struct SettingsView: View {
         }
         .sheet(isPresented: $showTripSummary) {
             if let report = tripSummaryReport {
-                TripSummaryView(report: report)
+                TripSummaryView(report: report, usesVietnamese: model.usesVietnamese)
             }
         }
     }
