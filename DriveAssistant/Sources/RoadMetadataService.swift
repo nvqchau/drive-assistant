@@ -87,7 +87,7 @@ final class RoadMetadataService: ObservableObject {
                 if !hasLoggedFirstGeocoder || fromGeocoder != oldResidential {
                     Task { [weak self] in
                         await self?.diagnostics?.record(type: "road_metadata_updated",
-                            details: "country=\(country) adminArea=\(adminArea) locality=\(locality) subLocality=\(subLocality) thoroughfare=\(thoroughfare) inResidential=\(fromGeocoder?.description ?? "nil") isDivided=\(isDividedRoad) source=geocoder")
+                            details: "country=\(country) adminArea=\(adminArea) locality=\(locality) subLocality=\(subLocality) thoroughfare=\(thoroughfare) inResidential=\(fromGeocoder?.description ?? "nil") isDivided=\(isDividedRoad) source=geocoder lat=\(location.coordinate.latitude) lon=\(location.coordinate.longitude)")
                     }
                     lastLoggedResidential = fromGeocoder
                     hasLoggedFirstGeocoder = true
@@ -137,7 +137,7 @@ final class RoadMetadataService: ObservableObject {
             let adminArea = "nil"
             if !hasLoggedFirstOverpass || result.isDivided != oldDivided || result.isInResidentialArea != oldResidential {
                 await diagnostics?.record(type: "road_metadata_updated",
-                    details: "country=\(country) adminArea=\(adminArea) locality=\(locality) subLocality=\(subLocality) thoroughfare=\(thoroughfare) inResidential=\(result.isInResidentialArea) isDivided=\(result.isDivided) source=overpass")
+                    details: "country=\(country) adminArea=\(adminArea) locality=\(locality) subLocality=\(subLocality) thoroughfare=\(thoroughfare) inResidential=\(result.isInResidentialArea) isDivided=\(result.isDivided) source=overpass lat=\(location.coordinate.latitude) lon=\(location.coordinate.longitude)")
                 lastLoggedDivided = result.isDivided
                 lastLoggedResidential = result.isInResidentialArea
                 hasLoggedFirstOverpass = true

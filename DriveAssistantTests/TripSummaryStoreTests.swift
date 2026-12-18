@@ -420,4 +420,136 @@ final class TripSummaryStoreTests: XCTestCase {
         window.isHidden = true
         window.rootViewController = nil
     }
+
+    // MARK: - FCW False-Positive Suppression Tests
+
+    /// Test that oncoming suspect trackID passing left edge (minX <= 0.05, closingSpeedMPS = 17.5, speedKMPH = 25) does NOT trigger critical FCW
+    func testOncomingLeftEdgePassBy_SuppressesCriticalFCW() throws {
+        let model = DriveAssistantModel()
+        model.setTestMode(true)
+        model.setTestSpeedKMPH(25.0)
+
+        // Set lead vehicle distance to 3m (close) to trigger critical candidate (distance < 3.5m at speed < 25 km/h)
+        model.setTestLeadVehicleDistance(3.0)
+        // Simulate lead box at left edge (minX = 0.03, hugging left frame edge)
+        model.camera.setTestLeadVehicleBox(CGRect(x: 0.03, y: 0.4, width: 0.15, height: 0.2))
+        // High closing speed (17.5 m/s) at low ego speed (25 km/h) - oncoming vehicle signature
+        model.closingSpeedMPS = 17.5
+        // Add trackID 42 to oncoming suspect set (as would happen from oncoming_lane_suspect diagnostic)
+        model.addOncomingSuspectTrackID(42)
+
+        // Simulate trackID change for test
+        model.camera.setLeadVehicleTrackIDForTest(42)
+
+        // Update alert state - should NOT escalate to critical due to oncoming suspect suppression
+        model.updateAlertStateForTest()
+
+        XCTAssertEqual(model.alertState, .warning, "Should suppress critical FCW for known oncoming suspect trackID at left edge")
+        XCTAssertFalse(model.isDangerous, "isDangerous should be false when critical FCW suppressed")
+    }
+
+    /// Test that left-edge pass-by without prior oncoming suspect also suppresses critical FCW
+    func testLeftEdgePassByWithoutPriorSuspect_SuppressesCriticalFCW() throws {
+        let model = DriveAssistantModel()
+        model.setTestMode(true)
+        model.setTestSpeedKMPH(25.0)
+
+        // Set lead vehicle distance to 3m (close) to trigger critical candidate (distance < 3.5m at speed < 25 km/h)
+        model.setTestLeadVehicleDistance(3.0)
+        // Simulate lead box at left edge (minX = 0.03, hugging left frame edge)
+        model.camera.setTestLeadVehicleBox(CGRect(x: 0.03, y: 0.4, width: 0.15, height: 0.2))
+        model.camera.setLeadVehicleTrackIDForTest(99)
+        // High closing speed = oncoming signature
+        model.closingSpeedMPS = 17.5
+
+        // Do NOT add trackID 99 to oncoming suspect set - test left-edge heuristic alone
+
+        // Update alert state - should NOT escalate to critical due to left-edge pass-by heuristic
+        model.updateAlertStateForTest()
+
+        XCTAssertEqual(model.alertState, .warning, "Should suppress critical FCW for left-edge pass-by (minX <= 0.05, closingSpeed > 12, speed < 40)")
+        XCTAssertFalse(model.isDangerous, "isDangerous should be false when critical FCW suppressed by left-edge heuristic")
+    }
+
+    // MARK: - DiagnosticsLogStore + TripSummaryStore Round-Trip Test
+
+    /// Test that DiagnosticsLogStore + TripSummaryStore.buildReport round-trip extracts non-empty routeBreadcrumbs with real coordinates
+    func testDiagnosticsLogStoreBuildReportRoundTrip_ExtractsRouteBreadcrumbsWithCoordinates() async throws {
+        let diagnostics = DiagnosticsLogStore()
+
+        // Clear any existing log files first
+        let documentsURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first ?? FileManager.default.temporaryDirectory
+        let logsDir = documentsURL.appendingPathComponent("DriveAssistantLogs", isDirectory: true)
+        if FileManager.default.fileExists(atPath: logsDir.path) {
+            let files = try FileManager.default.contentsOfDirectory(at: logsDir, includingPropertiesForKeys: nil)
+            for file in files where file.pathExtension == "jsonl" {
+                try FileManager.default.removeItem(at: file)
+            }
+        }
+
+        // Record location_heartbeat events with GPS coordinates (new event type from LocationManager)
+        // Simulate a trip moving from Hue center towards Thuan An beach
+        let coords: [(Double, Double)] = [
+            (16.4637, 107.5909),  // Hue city center
+            (16.4687, 107.5959),  // ~600m NE
+            (16.4737, 107.6009),  // ~1.2km NE
+            (16.4787, 107.6059),  // ~1.8km NE
+            (16.4837, 107.6109),  // ~2.4km NE
+        ]
+        let speedKMPH = 40.0  // steady 40 km/h
+
+        // Record events with delays to ensure proper timestamps (5s throttle in buildReport)
+        for (idx, (lat, lon)) in coords.enumerated() {
+            await diagnostics.record(type: "location_heartbeat",
+                speedKMPH: speedKMPH,
+                details: "lat=\(String(format: "%.6f", lat)), lon=\(String(format: "%.6f", lon)), accuracy=5.0")
+            // Wait >5s to ensure each event gets a distinct timestamp for breadcrumb throttling
+            if idx < coords.count - 1 {
+                try await Task.sleep(nanoseconds: 6_000_000_000)  // 6 seconds
+            }
+        }
+
+        // Also record a road_metadata_updated event with coordinates (from RoadMetadataService)
+        await diagnostics.record(type: "road_metadata_updated",
+            speedKMPH: speedKMPH,
+            details: "country=VN, adminArea=Thua Thien Hue, locality=Hue, subLocality=Phu Hoi, thoroughfare=Le Loi, inResidential=true, isDivided=false, source=overpass, lat=16.463700, lon=107.590900")
+
+        // Wait for async file writes to complete
+        try await Task.sleep(nanoseconds: 1_000_000_000)
+
+        // Find the generated daily log file
+        let logFiles = await diagnostics.listDailyLogFiles()
+        XCTAssertFalse(logFiles.isEmpty, "Should have at least one daily log file")
+
+        let latestLog = logFiles.first!
+        XCTAssertGreaterThan(latestLog.eventCount, 0, "Log file should have events")
+
+        // Parse with TripSummaryStore.buildReport(from:)
+        let report = try await TripSummaryStore.buildReport(from: latestLog.url)
+
+        // Verify routeBreadcrumbs are extracted and non-empty
+        XCTAssertFalse(report.routeBreadcrumbs.isEmpty, "routeBreadcrumbs should not be empty after round-trip")
+        XCTAssertGreaterThanOrEqual(report.routeBreadcrumbs.count, 2, "Should extract at least 2 coordinates from location_heartbeat + road_metadata_updated")
+
+        // Verify coordinates are valid (non-zero, within Vietnam bounds)
+        for crumb in report.routeBreadcrumbs {
+            XCTAssertNotEqual(crumb.latitude, 0.0, "Latitude should not be zero")
+            XCTAssertNotEqual(crumb.longitude, 0.0, "Longitude should not be zero")
+            XCTAssertGreaterThan(crumb.latitude, 8.0, "Latitude should be in Vietnam bounds (> 8°)")
+            XCTAssertLessThan(crumb.latitude, 24.0, "Latitude should be in Vietnam bounds (< 24°)")
+            XCTAssertGreaterThan(crumb.longitude, 102.0, "Longitude should be in Vietnam bounds (> 102°)")
+            XCTAssertLessThan(crumb.longitude, 110.0, "Longitude should be in Vietnam bounds (< 110°)")
+        }
+
+        // Verify first and last breadcrumbs match our recorded locations (allowing for extraction order)
+        let firstCrumb = report.routeBreadcrumbs.first!
+        let lastCrumb = report.routeBreadcrumbs.last!
+        XCTAssertEqual(firstCrumb.latitude, 16.4637, accuracy: 0.001, "First breadcrumb should match first recorded coordinate")
+        XCTAssertEqual(firstCrumb.longitude, 107.5909, accuracy: 0.001, "First breadcrumb should match first recorded coordinate")
+        XCTAssertEqual(lastCrumb.latitude, 16.4837, accuracy: 0.001, "Last breadcrumb should match last recorded coordinate")
+        XCTAssertEqual(lastCrumb.longitude, 107.6109, accuracy: 0.001, "Last breadcrumb should match last recorded coordinate")
+
+        // Cleanup
+        try FileManager.default.removeItem(at: latestLog.url)
+    }
 }

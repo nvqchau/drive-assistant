@@ -6,6 +6,7 @@ final class LocationManager: NSObject, ObservableObject, CLLocationManagerDelega
     @Published private(set) var horizontalAccuracy: CLLocationAccuracy = .infinity
     @Published private(set) var weatherRoadCondition: RoadCondition = .dry
     @Published private(set) var isAstronomicalNight: Bool? = nil
+    @Published var currentLocation: CLLocation? = nil  // for diagnostics GPS logging
 
     // Test helper for astronomical night state
     func setAstronomicalNightForTest(_ value: Bool?) {
@@ -26,12 +27,41 @@ final class LocationManager: NSObject, ObservableObject, CLLocationManagerDelega
     private let weatherService = WeatherService()
     private var stallTimer: Timer?
     private let stallThreshold: TimeInterval = 10.0  // increased from 5.0 to avoid urban GPS shading dropouts
+    private var heartbeatTimer: Timer?
+    private let heartbeatInterval: TimeInterval = 30.0  // log location heartbeat every 30s
+    private weak var diagnostics: DiagnosticsLogStore?
 
     override init() {
         super.init()
         manager.delegate = self
         manager.desiredAccuracy = kCLLocationAccuracyBest
         manager.distanceFilter = kCLDistanceFilterNone
+    }
+
+    /// Attach diagnostics store for periodic location heartbeat logging
+    func attachDiagnostics(_ diagnostics: DiagnosticsLogStore) {
+        self.diagnostics = diagnostics
+        startHeartbeatTimer()
+    }
+
+    private func startHeartbeatTimer() {
+        DispatchQueue.main.async { [weak self] in
+            self?.heartbeatTimer?.invalidate()
+            self?.heartbeatTimer = Timer.scheduledTimer(withTimeInterval: self?.heartbeatInterval ?? 30.0, repeats: true) { [weak self] _ in
+                self?.recordLocationHeartbeat()
+            }
+        }
+    }
+
+    private func recordLocationHeartbeat() {
+        guard let location = currentLocation ?? lastValidLocation,
+              location.horizontalAccuracy >= 0 && location.horizontalAccuracy <= 100 else { return }
+        let lat = location.coordinate.latitude
+        let lon = location.coordinate.longitude
+        let speed = max(0, location.speed * 3.6)
+        Task { await diagnostics?.record(type: "location_heartbeat",
+            speedKMPH: speed,
+            details: "lat=\(String(format: "%.6f", lat)), lon=\(String(format: "%.6f", lon)), accuracy=\(String(format: "%.1f", location.horizontalAccuracy))") }
     }
 
     func start() {
@@ -45,6 +75,8 @@ final class LocationManager: NSObject, ObservableObject, CLLocationManagerDelega
         DispatchQueue.main.async { [weak self] in
             self?.stallTimer?.invalidate()
             self?.stallTimer = nil
+            self?.heartbeatTimer?.invalidate()
+            self?.heartbeatTimer = nil
         }
     }
 
@@ -73,6 +105,7 @@ final class LocationManager: NSObject, ObservableObject, CLLocationManagerDelega
         let isValidCoordinate = location.horizontalAccuracy >= 0 && location.horizontalAccuracy <= 100
         if isValidCoordinate {
             lastValidLocation = location
+            currentLocation = location  // for diagnostics GPS logging
             startStallTimer()
             computeIsAstronomicalNight(for: location)
             weatherService.update(for: location) { [weak self] condition in

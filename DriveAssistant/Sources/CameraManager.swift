@@ -496,6 +496,20 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         }
     }
 
+    /// Test-only helper to simulate leadVehicleDistance for testing alert logic
+    internal func setTestLeadVehicleDistance(_ distance: Double) {
+        DispatchQueue.main.async {
+            self.leadVehicleDistance = distance
+        }
+    }
+
+    /// Test-only helper to simulate leadVehicleBox for testing alert logic
+    internal func setTestLeadVehicleBox(_ box: CGRect) {
+        DispatchQueue.main.async {
+            self.leadVehicleBox = box
+        }
+    }
+
     @objc private func processReplayFrame() {
         let now = CACurrentMediaTime()
         guard now - lastReplayFrameTime >= replayTargetFPS,
@@ -1130,22 +1144,34 @@ final class CameraManager: NSObject, ObservableObject, AVCaptureVideoDataOutputS
         // inROI tracks (timeSinceUpdate == 0 by construction) are candidates for NEW lead acquisition
         let inROITracks = usable.filter { inROITrackIDs.contains($0.trackID) }
 
+        // Penalize/exclude tracks hugging far-left edge (oncoming traffic on left side of frame)
+        // when a valid centered in-lane vehicle exists
+        let leftEdgeTracks = inROITracks.filter { track in
+            track.boundingBox.minX <= 0.02 && track.boundingBox.maxX < 0.35
+        }
+        let centeredTracks = inROITracks.filter { track in
+            track.boundingBox.midX >= 0.35 && track.boundingBox.midX <= 0.65
+        }
+
+        // If we have centered in-lane tracks, exclude left-edge tracks from selection
+        let candidateTracks = !centeredTracks.isEmpty ? inROITracks.filter { !leftEdgeTracks.contains($0) } : inROITracks
+
         var selectedLead: TrackedVehicle? = nil
 
         // FIRST: If we have a current lead ID and it's in usable (active or coasting <=3), retain it
         // UNLESS a significantly closer inROI track preempts it
         if let currentLeadID = currentLeadID,
            let currentTrack = usable.first(where: { $0.trackID == currentLeadID }) {
-            // Check if any inROI track is significantly closer (preempts distant coasting lead)
+            // Check if any candidate track is significantly closer (preempts distant coasting lead)
             let currentBottom = 1.0 - currentTrack.boundingBox.minY
-            let closerTrack = inROITracks.first { track in
+            let closerTrack = candidateTracks.first { track in
                 guard track.trackID != currentLeadID else { return false }
                 let trackBottom = 1.0 - track.boundingBox.minY
                 return trackBottom > currentBottom + 0.06
             }
             selectedLead = closerTrack ?? currentTrack
-        } else if let closest = inROITracks.max(by: { a, b in
-            // SECOND: No current lead in usable - pick closest inROI track
+        } else if let closest = candidateTracks.max(by: { a, b in
+            // SECOND: No current lead in usable - pick closest candidate track
             let aBottom = 1.0 - a.boundingBox.minY
             let bBottom = 1.0 - b.boundingBox.minY
             return aBottom < bBottom

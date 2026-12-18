@@ -209,6 +209,11 @@ final class DriveAssistantModel: ObservableObject {
     // ByteTracker lead vehicle track ID for target switch detection
     internal var lastLeadTrackIDForSwitch: Int? = nil
 
+    // Oncoming suspect track IDs (for false-positive FCW suppression)
+    // Capped at 64 entries to prevent unbounded growth
+    internal var oncomingSuspectTrackIDs: Set<Int> = []
+    private let maxOncomingSuspectTrackIDs = 64
+
     // Stop-and-Go (Lead Vehicle Departure) state machine
     @Published var isLeadVehicleMovingAlertActive: Bool = false
     private var stopAndGoArmed = false
@@ -355,6 +360,7 @@ final class DriveAssistantModel: ObservableObject {
         laneDetector.setMinSpeedForDepartureAlert(ldwsMinSpeedKmh)
         laneDetector.attachDiagnostics(diagnostics)
         location.roadMetadata.attachDiagnostics(diagnostics)
+        location.attachDiagnostics(diagnostics)
 
         // Forward camera, location & motion changes to trigger reactive theme & calibration updates
         camera.objectWillChange
@@ -536,12 +542,23 @@ final class DriveAssistantModel: ObservableObject {
             }
             .store(in: &cancellables)
 
-        // Oncoming suspect detection for trip summary
+        // Oncoming suspect detection for trip summary + track ID collection for FCW suppression
         diagnostics.eventPublisher
             .receive(on: DispatchQueue.main)
             .sink { [weak self] event in
                 if event.type == "oncoming_lane_suspect" {
                     self?.tripSummary.recordOncomingSuspect()
+                    // Extract trackID from details and add to suppression set
+                    if let details = event.details,
+                       let trackID = Self.extractTrackIDFromDetails(details) {
+                        self?.addOncomingSuspectTrackID(trackID)
+                    }
+                } else if event.type == "oncoming_closing_speed_spike" {
+                    // Also track oncoming closing speed spikes
+                    if let details = event.details,
+                       let trackID = Self.extractTrackIDFromDetails(details) {
+                        self?.addOncomingSuspectTrackID(trackID)
+                    }
                 }
             }
             .store(in: &cancellables)
@@ -582,6 +599,15 @@ final class DriveAssistantModel: ObservableObject {
                 if event.type == "cut_in_detected" || event.type == "cut_in_promoted" {
                     self?.tripSummary.recordCutIn()
                 }
+            }
+            .store(in: &cancellables)
+
+        // Headlight reminder - subscribe to camera low-light state
+        camera.$isLowLightScene
+            .combineLatest(camera.$hasValidCameraBrightness)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] isLowLight, hasValidBrightness in
+                self?.updateHeadlightReminder(isLowLightScene: isLowLight, hasValidCameraBrightness: hasValidBrightness)
             }
             .store(in: &cancellables)
 
@@ -891,12 +917,22 @@ final class DriveAssistantModel: ObservableObject {
             criticalFrameCount = 0
         }
 
+        // Check if we should suppress critical FCW due to oncoming suspect or left-edge pass-by
+        let shouldSuppressCriticalFCW = shouldSuppressCriticalFCWForCurrentLead()
+
         if alertsSuppressed {
             criticalFrameCount = 0
             setAlertState(.normal)
-        } else if criticalFrameCount >= 3 {
+        } else if criticalFrameCount >= 3 && !shouldSuppressCriticalFCW {
             setAlertState(.critical)
             alerts.playCriticalAlert(speak: voiceAlertsEnabled, reduceSpeed: timeToCollision.map { $0 < 1.8 } ?? false)
+        } else if criticalFrameCount >= 3 && shouldSuppressCriticalFCW {
+            // Suppress critical escalation - treat as warning instead
+            criticalFrameCount = 0  // Reset to prevent re-trigger
+            setAlertState(.warning)
+            if speedKMPH >= 10 {
+                alerts.playWarningAlert()
+            }
         } else if isLowSpeedWarning || isWarning {
             setAlertState(.warning)
             if speedKMPH >= 10 {
@@ -910,6 +946,37 @@ final class DriveAssistantModel: ObservableObject {
         updateStopAndGoAlert(distance: distance)
     }
 
+    /// Determine if critical FCW should be suppressed for the current lead vehicle
+    /// Returns true if lead is a known oncoming suspect track OR is a left-edge pass-by
+    private func shouldSuppressCriticalFCWForCurrentLead() -> Bool {
+        // Check if current lead track ID is a known oncoming suspect
+        if let leadTrackID = camera.leadVehicleTrackID,
+           isOncomingSuspectTrackID(leadTrackID) {
+            return true
+        }
+
+        // Check for left-edge pass-by: lead box hugging left frame edge with high closing speed at low ego speed
+        if let leadBox = camera.leadVehicleBox {
+            let minX = leadBox.minX
+            let isLeftEdgePassBy = minX <= 0.05 && closingSpeedMPS > 12.0 && speedKMPH < 40.0
+            if isLeftEdgePassBy {
+                return true
+            }
+        }
+
+        return false
+    }
+
+    /// Build location details string for diagnostic logging (lat/lon if valid)
+    private func buildLocationDetails() -> String {
+        guard let coord = location.currentLocation?.coordinate,
+              coord.latitude != 0 || coord.longitude != 0,
+              location.currentLocation?.horizontalAccuracy ?? .infinity < 100 else {
+            return ""
+        }
+        return ", lat=\(String(format: "%.6f", coord.latitude)), lon=\(String(format: "%.6f", coord.longitude))"
+    }
+
     private func setAlertState(_ state: ADASAlertState) {
         guard alertState != state else {
             isDangerous = state == .critical
@@ -917,7 +984,12 @@ final class DriveAssistantModel: ObservableObject {
         }
         alertState = state
         isDangerous = state == .critical
-        Task { await diagnostics.record(type: "alert_state_changed", speedKMPH: speedKMPH, distanceMeters: distance, isDangerous: isDangerous, orientation: String(describing: UIDevice.current.orientation), details: "state=\(String(describing: state)), closingSpeedMPS=\(closingSpeedMPS), ttc=\(timeToCollision.map { String($0) } ?? "nil")") }
+
+        // Build details string with GPS coordinates if available
+        let locationDetails = buildLocationDetails()
+        let details = "state=\(String(describing: state)), closingSpeedMPS=\(closingSpeedMPS), ttc=\(timeToCollision.map { String($0) } ?? "nil")\(locationDetails)"
+
+        Task { await diagnostics.record(type: "alert_state_changed", speedKMPH: speedKMPH, distanceMeters: distance, isDangerous: isDangerous, orientation: String(describing: UIDevice.current.orientation), details: details) }
 
         if state == .critical {
             tripSummary.recordCriticalFCW()
@@ -1329,6 +1401,55 @@ final class DriveAssistantModel: ObservableObject {
     /// Test helper: enable test mode to disable location speed subscription
     internal func setTestMode(_ enabled: Bool) {
         isTestMode = enabled
+    }
+
+    /// Test helper: directly set lead vehicle distance for testing alert logic
+    internal func setTestLeadVehicleDistance(_ distance: Double) {
+        self.distance = distance
+        // Also build distance history to trigger criticalFrameCount
+        let now = CACurrentMediaTime()
+        self.distanceHistory.append((now, distance))
+        // Add a few more frames to build up criticalFrameCount
+        for i in 1..<4 {
+            self.distanceHistory.append((now - Double(i) * 0.1, distance + Double(i) * 0.5))
+        }
+        // Update closing speed
+        self.updateDistanceHistory(distance: distance)
+    }
+
+    // MARK: - Oncoming Suspect Track ID Tracking (for FCW false-positive suppression)
+
+    /// Add a track ID to the oncoming suspect set (capped at maxOncomingSuspectTrackIDs)
+    internal func addOncomingSuspectTrackID(_ trackID: Int) {
+        if oncomingSuspectTrackIDs.count >= maxOncomingSuspectTrackIDs {
+            // Remove oldest entry (arbitrary removal from set)
+            if let first = oncomingSuspectTrackIDs.first {
+                oncomingSuspectTrackIDs.remove(first)
+            }
+        }
+        oncomingSuspectTrackIDs.insert(trackID)
+    }
+
+    /// Check if a track ID is a known oncoming suspect
+    internal func isOncomingSuspectTrackID(_ trackID: Int) -> Bool {
+        oncomingSuspectTrackIDs.contains(trackID)
+    }
+
+    /// Extract trackID from diagnostic event details string
+    /// Expected format: "trackID=123, ..." or similar key=value pairs
+    static func extractTrackIDFromDetails(_ details: String) -> Int? {
+        let components = details.split(separator: ",")
+        for comp in components {
+            let parts = comp.split(separator: "=")
+            if parts.count == 2 {
+                let key = parts[0].trimmingCharacters(in: .whitespaces)
+                let value = parts[1].trimmingCharacters(in: .whitespaces)
+                if key == "trackID", let v = Int(value) {
+                    return v
+                }
+            }
+        }
+        return nil
     }
 
     // MARK: - Pre-Drive Setup
