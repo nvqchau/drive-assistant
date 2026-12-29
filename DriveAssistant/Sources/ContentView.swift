@@ -1339,10 +1339,7 @@ private struct LaneCarpet: View {
                         .animation(.easeInOut(duration: 0.4).repeatForever(autoreverses: true), value: laneDetector.departureAlertActive)
                 }
             }
-            .onChange(of: vehicleRect) { _ in
-                recomputeSmoothedTopY(canvasSize: canvasSize)
-            }
-            .onChange(of: horizonY) { _ in
+            .onChange(of: [vehicleRect?.maxY ?? -1, CGFloat(horizonY)]) { _ in
                 recomputeSmoothedTopY(canvasSize: canvasSize)
             }
         }
@@ -1454,16 +1451,12 @@ private struct LaneCarpet: View {
         let topWidthNorm = 0.14
         let bottomWidthNorm = 0.44
 
-        // Compute effectiveTopY in normalized video space (clip at lead vehicle bottom)
-        let effectiveTopYNorm: CGFloat
-        if let vRect = vehicleRect {
-            // Convert screen vehicleRect.maxY back to normalized video Y
-            let rawY = (vRect.maxY - yOffset) / scale
-            let normY = rawY / videoSize.height
-            effectiveTopYNorm = max(horizonTopYNorm, min(bottomYNorm, normY))
-        } else {
-            effectiveTopYNorm = horizonTopYNorm
-        }
+        // Reuse the smoothed screen-space effectiveTopY so the static trapezoid also gets
+        // the 5 pt bumper gap, 0.76 ceiling clamp, and 0.25 EMA damping.
+        let effectiveTopYNorm: CGFloat = {
+            let rawY = (effectiveTopY - yOffset) / scale
+            return max(horizonTopYNorm, min(bottomYNorm, rawY / videoSize.height))
+        }()
 
         // Interpolate top width at effectiveTopYNorm to preserve true perspective angle
         let totalHeightNorm = bottomYNorm - horizonTopYNorm
