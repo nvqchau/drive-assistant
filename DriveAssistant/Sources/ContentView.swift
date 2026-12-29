@@ -275,6 +275,35 @@ internal struct LaneCarpetGeometry {
         }
         return result
     }
+
+    /// Computes the LaneCarpet top Y (screen-space), with a 5 pt clearance gap below the
+    /// lead vehicle's rear bumper, hard-clamped to the top 76% of the canvas, and EMA-smoothed
+    /// (alpha = 0.25) across frames to suppress YOLO jitter/dropouts.
+    /// - Parameters:
+    ///   - horizonTopY: Horizon top Y in screen-space points
+    ///   - canvasHeight: Canvas height in points
+    ///   - vehicleMaxY: Lead vehicle rear-bumper maxY in screen-space points, if tracked
+    ///   - previousTopY: Previously smoothed top Y, if any (for EMA)
+    /// - Returns: Smoothed effective top Y in screen-space points
+    internal static func effectiveTopY(
+        horizonTopY: CGFloat,
+        canvasHeight: CGFloat,
+        vehicleMaxY: CGFloat?,
+        previousTopY: CGFloat?
+    ) -> CGFloat {
+        let ceiling = canvasHeight * 0.76
+        let target: CGFloat
+        if let vehicleMaxY = vehicleMaxY {
+            // 5 pt gap below the rear bumper; never above horizon; never above ceiling
+            target = min(ceiling, max(horizonTopY, vehicleMaxY + 5))
+        } else {
+            target = horizonTopY
+        }
+        if let previousTopY = previousTopY {
+            return 0.25 * target + 0.75 * previousTopY
+        }
+        return target
+    }
 }
 
 // MARK: - Authentic Vietnam Advisory Sign Graphics
@@ -1247,12 +1276,23 @@ private struct LaneCarpet: View {
     let laneCenterOffsetX: Double
     let isLDWSEnabled: Bool
 
+    @State private var previousTopY: CGFloat? = nil
+
     var body: some View {
         GeometryReader { proxy in
             let canvasSize = proxy.size
-            
+
+            // EMA-smoothed carpet top Y: 5 pt bumper gap, 0.76 ceiling, 0.25 alpha
+            let horizonTopY = canvasSize.height * horizonY
+            let effectiveTopY = LaneCarpetGeometry.effectiveTopY(
+                horizonTopY: horizonTopY,
+                canvasHeight: canvasSize.height,
+                vehicleMaxY: vehicleRect?.maxY,
+                previousTopY: previousTopY
+            )
+
             // Use dynamic lanes if detected with good confidence, else static fallback
-            let (leftPath, rightPath, fillPath, leftColor, rightColor, showLeftAlert, showRightAlert) = buildLanePaths(canvasSize: canvasSize, cameraFrameSize: cameraFrameSize)
+            let (leftPath, rightPath, fillPath, leftColor, rightColor, showLeftAlert, showRightAlert) = buildLanePaths(canvasSize: canvasSize, cameraFrameSize: cameraFrameSize, effectiveTopY: effectiveTopY)
             
             ZStack {
                 // Interior fill - increased daylight visibility
@@ -1299,12 +1339,18 @@ private struct LaneCarpet: View {
                         .animation(.easeInOut(duration: 0.4).repeatForever(autoreverses: true), value: laneDetector.departureAlertActive)
                 }
             }
+            .onChange(of: vehicleRect) { _ in
+                recomputeSmoothedTopY(canvasSize: canvasSize)
+            }
+            .onChange(of: horizonY) { _ in
+                recomputeSmoothedTopY(canvasSize: canvasSize)
+            }
         }
         .ignoresSafeArea(.all)
         .allowsHitTesting(false)
     }
     
-        private func buildLanePaths(canvasSize: CGSize, cameraFrameSize: CGSize) -> (left: Path, right: Path, fill: Path, leftColor: Color, rightColor: Color, showLeftAlert: Bool, showRightAlert: Bool) {
+        private func buildLanePaths(canvasSize: CGSize, cameraFrameSize: CGSize, effectiveTopY: CGFloat) -> (left: Path, right: Path, fill: Path, leftColor: Color, rightColor: Color, showLeftAlert: Bool, showRightAlert: Bool) {
         var leftPath = Path()
         var rightPath = Path()
         var fillPath = Path()
@@ -1338,11 +1384,6 @@ private struct LaneCarpet: View {
             showLeftAlert = false
             showRightAlert = false
         }
-        
-        // Clip lane carpet at lead vehicle's bottom edge (rear bumper)
-        let horizonTopY = canvasSize.height * horizonY
-        let bottomY = canvasSize.height
-        let effectiveTopY = vehicleRect.map { max(horizonTopY, min(bottomY, $0.maxY)) } ?? horizonTopY
 
         // Use corridor points during lane change (merged dual-lane corridor), else ego-lane points
         let useCorridor = laneDetector.isChangingLanes &&
@@ -1409,7 +1450,7 @@ private struct LaneCarpet: View {
 
         let centerXNorm = 0.5 + laneCenterOffsetX
         let horizonTopYNorm = max(0.25, min(0.65, horizonY))
-        let bottomYNorm = 0.95
+        let bottomYNorm = 0.85
         let topWidthNorm = 0.14
         let bottomWidthNorm = 0.44
 
@@ -1455,7 +1496,19 @@ private struct LaneCarpet: View {
 
         return (leftPath, rightPath, fillPath, leftColor, rightColor, showLeftAlert, showRightAlert)
     }
-    
+
+    // Re-persist the EMA-smoothed carpet top Y when the lead vehicle or horizon moves,
+    // so single-frame jitter/dropouts do not snap the carpet top edge.
+    private func recomputeSmoothedTopY(canvasSize: CGSize) {
+        let horizonTopY = canvasSize.height * horizonY
+        previousTopY = LaneCarpetGeometry.effectiveTopY(
+            horizonTopY: horizonTopY,
+            canvasHeight: canvasSize.height,
+            vehicleMaxY: vehicleRect?.maxY,
+            previousTopY: previousTopY
+        )
+    }
+
     // Clip a point array to y >= minY, interpolating the exact crossing point
     private func clipPointsToY(_ points: [CGPoint], minY: CGFloat) -> [CGPoint] {
         guard points.count >= 2 else { return points }

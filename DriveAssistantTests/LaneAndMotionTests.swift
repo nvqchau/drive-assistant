@@ -515,12 +515,12 @@ extension TrafficSignDetector {
 
 extension LaneDetector {
     // Expose ROI parameters for testing (matching CameraManager.isInsideForwardLaneROI)
-    // Normalized [0.0...1.0] coordinates: center = 0.5 + roiCenterOffsetX (0.52), topY=0.38, bottomY=0.95
+    // Normalized [0.0...1.0] coordinates: center = 0.5 + roiCenterOffsetX (0.52), topY=0.38, bottomY=0.85
     var roiCenterOffsetX: CGFloat { return 0.02 }
     var roiTopWidth: CGFloat { return 0.14 }
     var roiBottomWidth: CGFloat { return 0.44 }
     var roiTopY: CGFloat { return 0.38 }
-    var roiBottomY: CGFloat { return 0.95 }
+    var roiBottomY: CGFloat { return 0.85 }
 
     // isInsideForwardLaneROI now uses production implementation with dynamic lane support
 
@@ -1245,15 +1245,15 @@ final class VideoReplayTests: XCTestCase {
             XCTAssertLessThanOrEqual(dx, 0.06, "Horizontal jump at index \(i) should be <= 0.06, got \(dx)")
         }
 
-        // Verify 20 evenly spaced points from y=0.42 to y=0.95
+        // Verify 20 evenly spaced points from y=0.42 to y=0.85
         XCTAssertEqual(leftPoints.count, 20, "Regularized rail should have 20 points")
 
-        // Verify y range is clamped to [0.42, 0.95]
+        // Verify y range is clamped to [0.42, 0.85]
         if let firstY = leftPoints.first?.y {
             XCTAssertEqual(firstY, 0.42, accuracy: 0.01, "First point y should be ~0.42")
         }
         if let lastY = leftPoints.last?.y {
-            XCTAssertEqual(lastY, 0.95, accuracy: 0.01, "Last point y should be ~0.95")
+            XCTAssertEqual(lastY, 0.85, accuracy: 0.01, "Last point y should be ~0.85")
         }
 
         // Verify x is clamped to [0.02, 0.98]
@@ -2461,18 +2461,18 @@ extension LaneAndMotionTests {
 
     // Helper to create synthetic rail points with given bottomX
     private func sampleRailPoints(bottomX: CGFloat, isLeft: Bool) -> [CGPoint] {
-        // 20 points from y=0.42 to y=0.95 with quadratic curve
+        // 20 points from y=0.42 to y=0.85 with quadratic curve
         // For left rail (isLeft=true): negative curvature, converges right
         // For right rail (isLeft=false): positive curvature, converges left
         let a = isLeft ? -0.3 : 0.3
         let b = isLeft ? 0.2 : -0.2
-        // Solve for c such that x(bottomY=0.95) = bottomX
+        // Solve for c such that x(bottomY=0.85) = bottomX
         // x = a*y^2 + b*y + c
-        // c = bottomX - a*0.95^2 - b*0.95
-        let bottomY: CGFloat = 0.95
+        // c = bottomX - a*0.85^2 - b*0.85
+        let bottomY: CGFloat = 0.85
         let c = bottomX - a * bottomY * bottomY - b * bottomY
         let detector = LaneDetector()
-        return detector.sampleQuadraticPoints(a: Double(a), b: Double(b), c: Double(c), startY: 0.42, endY: 0.95)
+        return detector.sampleQuadraticPoints(a: Double(a), b: Double(b), c: Double(c), startY: 0.42, endY: 0.85)
     }
 }
 
@@ -2694,7 +2694,7 @@ extension LaneAndMotionTests {
         let yawRateRadPerSec = 0.2  // Right turn
         let speedKMPH = 50.0
         let minY = 0.38
-        let maxY = 0.95
+        let maxY = 0.85
 
         // Call production method directly
         let result = detector.applyYawRateFeedForward(
@@ -2716,7 +2716,7 @@ extension LaneAndMotionTests {
         XCTAssertEqual(blended.left.count, 20)
         XCTAssertEqual(blended.right.count, 20)
 
-        // Sample at top (y=0.38) and bottom (y=0.95)
+        // Sample at top (y=0.38) and bottom (y=0.85)
         let leftTopX = blended.left.first!.x
         let leftBottomX = blended.left.last!.x
         let rightTopX = blended.right.first!.x
@@ -2777,11 +2777,11 @@ extension LaneAndMotionTests {
         XCTAssertEqual(predictive.left.count, 20, "Predictive left corridor should have 20 points")
         XCTAssertEqual(predictive.right.count, 20, "Predictive right corridor should have 20 points")
 
-        // Verify y spans from roiTopY (0.38) to roiBottomY (0.95)
+        // Verify y spans from roiTopY (0.38) to roiBottomY (0.85)
         XCTAssertEqual(try XCTUnwrap(predictive.left.first?.y), 0.38, accuracy: 0.01, "Left corridor should start at roiTopY")
-        XCTAssertEqual(try XCTUnwrap(predictive.left.last?.y), 0.95, accuracy: 0.01, "Left corridor should end at roiBottomY")
+        XCTAssertEqual(try XCTUnwrap(predictive.left.last?.y), 0.85, accuracy: 0.01, "Left corridor should end at roiBottomY")
         XCTAssertEqual(try XCTUnwrap(predictive.right.first?.y), 0.38, accuracy: 0.01, "Right corridor should start at roiTopY")
-        XCTAssertEqual(try XCTUnwrap(predictive.right.last?.y), 0.95, accuracy: 0.01, "Right corridor should end at roiBottomY")
+        XCTAssertEqual(try XCTUnwrap(predictive.right.last?.y), 0.85, accuracy: 0.01, "Right corridor should end at roiBottomY")
 
         // Verify perspective width: narrow at top (w=0.14), wide at bottom (w=0.44)
         let topWidth = predictive.right[0].x - predictive.left[0].x
@@ -2831,7 +2831,7 @@ extension LaneAndMotionTests {
         let yawRateRadPerSec = 0.2
         let speedKMPH = 50.0
         let minY = 0.38
-        let maxY = 0.95
+        let maxY = 0.85
 
         // Left confidence low
         let result1 = detector.applyYawRateFeedForward(
@@ -2874,7 +2874,7 @@ extension LaneAndMotionTests {
         let rightState: [Double] = [0.05, -0.4, 0.55]
         let yawRateRadPerSec = 0.2
         let minY = 0.38
-        let maxY = 0.95
+        let maxY = 0.85
 
         // Speed below 10 km/h
         let result1 = detector.applyYawRateFeedForward(
@@ -2909,7 +2909,7 @@ extension LaneAndMotionTests {
         let rightState: [Double] = [0.05, -0.4, 0.55]
         let speedKMPH = 50.0
         let minY = 0.38
-        let maxY = 0.95
+        let maxY = 0.85
 
         // Yaw rate exactly at deadband boundary (0.015)
         let result1 = detector.applyYawRateFeedForward(
@@ -2942,5 +2942,68 @@ extension LaneAndMotionTests {
             leftConf: 0.8, rightConf: 0.8, minY: minY, maxY: maxY
         )
         XCTAssertNotNil(result4, "Feed-forward should activate for negative yaw rate > deadband")
+    }
+}
+
+// MARK: - LaneCarpet Top Geometry Tests
+
+extension LaneAndMotionTests {
+    /// effectiveTopY keeps a 5 pt gap below the lead vehicle's rear bumper,
+    /// never above the horizon, and never above the 76% canvas ceiling.
+    func testLaneCarpetEffectiveTopY_KeepsFivePtGapBelowVehicle() {
+        let canvasHeight: CGFloat = 430
+        let horizonTopY: CGFloat = canvasHeight * 0.38  // ~163
+        let vehicleMaxY: CGFloat = 280  // bumper near the floor bars
+
+        let topY = LaneCarpetGeometry.effectiveTopY(
+            horizonTopY: horizonTopY,
+            canvasHeight: canvasHeight,
+            vehicleMaxY: vehicleMaxY,
+            previousTopY: nil
+        )
+
+        // max(horizonTopY, vehicleMaxY + 5) = max(163, 285) = 285, below ceiling (326.8)
+        XCTAssertEqual(topY, 285, accuracy: 0.01, "Carpet top should sit 5 pt below the rear bumper")
+    }
+
+    /// Hard ceiling at 0.76 * canvasHeight prevents the carpet from collapsing when traffic is close.
+    func testLaneCarpetEffectiveTopY_ClampsToCeilingForCloseVehicle() {
+        let canvasHeight: CGFloat = 430
+        let horizonTopY: CGFloat = canvasHeight * 0.38
+        let vehicleMaxY: CGFloat = 400  // very close vehicle, bumper near bottom of canvas
+
+        let topY = LaneCarpetGeometry.effectiveTopY(
+            horizonTopY: horizonTopY,
+            canvasHeight: canvasHeight,
+            vehicleMaxY: vehicleMaxY,
+            previousTopY: nil
+        )
+
+        let ceiling = canvasHeight * 0.76  // 326.8
+        XCTAssertEqual(topY, ceiling, accuracy: 0.01, "Carpet top should be hard-clamped at 76% of canvas height")
+        XCTAssertLessThan(topY, vehicleMaxY + 5, "Ceiling should win over the bumper gap for close vehicles")
+    }
+
+    /// EMA (alpha = 0.25) damps abrupt top-Y jumps so single-frame YOLO jitter/dropouts
+    /// do not snap the carpet top edge.
+    func testLaneCarpetEffectiveTopY_EMADampsAbruptJumps() {
+        let canvasHeight: CGFloat = 430
+        let horizonTopY: CGFloat = canvasHeight * 0.38  // ~163
+        let previousTopY: CGFloat = 100
+
+        // New target: vehicle bumper at 275 => target = max(horizon, 275 + 5) = 280
+        let target: CGFloat = 280
+        let vehicleMaxY = target - 5
+
+        let smoothed = LaneCarpetGeometry.effectiveTopY(
+            horizonTopY: horizonTopY,
+            canvasHeight: canvasHeight,
+            vehicleMaxY: vehicleMaxY,
+            previousTopY: previousTopY
+        )
+
+        let expected = 0.25 * target + 0.75 * previousTopY  // 145
+        XCTAssertEqual(smoothed, expected, accuracy: 0.01, "EMA alpha should be 0.25")
+        XCTAssertEqual(abs(smoothed - previousTopY), 0.25 * abs(target - previousTopY), accuracy: 0.01, "EMA should move only 25% toward an abrupt jump")
     }
 }

@@ -40,7 +40,7 @@ final class LaneDetector: ObservableObject {
         let points: [CGPoint]       // regularized (20 resampled points)
         let validAnchors: Int
         let meanX: CGFloat          // mean x of regularized points
-        let bottomX: CGFloat        // x at y ≈ 0.95 (bottom of ROI)
+        let bottomX: CGFloat        // x at y ≈ 0.85 (bottom of ROI)
         let channel: Int
         let isLeft: Bool            // true if negative slope (left rail), false if positive (right rail)
     }
@@ -335,11 +335,11 @@ final class LaneDetector: ObservableObject {
             guard slope >= 0.08 && slope <= 2.2 else { return nil }
         }
 
-        // Resample 20 evenly spaced points from y = max(0.42, minY) to y = min(0.95, maxY)
+        // Resample 20 evenly spaced points from y = max(0.42, minY) to y = min(0.85, maxY)
         let minY = points.map { $0.y }.min() ?? 0.42
-        let maxY = points.map { $0.y }.max() ?? 0.95
+        let maxY = points.map { $0.y }.max() ?? 0.85
         let startY = max(0.42, minY)
-        let endY = min(0.95, maxY)
+        let endY = min(0.85, maxY)
         let steps = 20
 
         var fitted: [CGPoint] = []
@@ -419,7 +419,7 @@ final class LaneDetector: ObservableObject {
 
     // ROI trapezoid params (matching CameraManager static ROI)
     private let roiTopY: CGFloat = 0.38
-    private let roiBottomY: CGFloat = 0.95
+    private let roiBottomY: CGFloat = 0.85
     private let roiTopWidth: CGFloat = 0.14   // tightened for ego-lane centering
     private let roiBottomWidth: CGFloat = 0.44 // narrowed to match ego-lane ROI
     private var roiCenterOffsetX: CGFloat = 0.02
@@ -877,7 +877,7 @@ final class LaneDetector: ObservableObject {
         }
 
         // Single-Line Lane Synthesis: if only ONE side detected with good confidence (>0.5),
-        // synthesize the missing side using perspective lane width w(y) = 0.14 + 0.30 * ((y - 0.38) / (0.95 - 0.38))
+        // synthesize the missing side using perspective lane width w(y) = 0.14 + 0.30 * ((y - 0.38) / (0.85 - 0.38))
         var finalLeft = blendedLeft
         var finalRight = blendedRight
         var finalLeftConf = leftConf
@@ -1282,7 +1282,7 @@ final class LaneDetector: ObservableObject {
     /// Filter horizontal outlier spikes and fit quadratic polynomial (preferred) or linear fallback.
     /// Tries fitQuadratic first (requires >= 5 points, |a| <= 1.2, chord slope bounds).
     /// If quadratic fails or has too few points, gracefully falls back to linear regression.
-    /// Resamples 20 points from y in [max(0.42, minY), min(0.95, maxY)] clamped to [0.02, 0.98].
+    /// Resamples 20 points from y in [max(0.42, minY), min(0.85, maxY)] clamped to [0.02, 0.98].
     /// Enforces perspective slope bounds: left rail chord slope in [-2.2, -0.08], right rail chord slope in [0.08, 2.2].
     internal func regularizeLaneRail(_ rawPoints: [CGPoint], isLeft: Bool) -> [CGPoint]? {
         guard rawPoints.count >= 4 else { return nil }
@@ -1311,9 +1311,9 @@ final class LaneDetector: ObservableObject {
         if filtered.count >= 5,
            let (a, b, c) = fitQuadratic(points: filtered, isLeft: isLeft) {
             let minY = filtered.map { $0.y }.min() ?? 0.42
-            let maxY = filtered.map { $0.y }.max() ?? 0.95
+            let maxY = filtered.map { $0.y }.max() ?? 0.85
             let startY = max(0.42, minY)
-            let endY = min(0.95, maxY)
+            let endY = min(0.85, maxY)
             return sampleQuadraticPoints(a: a, b: b, c: c, startY: startY, endY: endY)
         }
 
@@ -1325,7 +1325,7 @@ final class LaneDetector: ObservableObject {
         // CIImage extent uses bottom-left origin (y=0 at bottom).
         // roiTopY/roiBottomY are top-down ratios (0=top, 1=bottom).
         // Convert: bottom-left y = height * (1 - topDownRatio)
-        let ciMinY = imageExtent.height * (1.0 - roiBottomY)  // 0.05 from bottom
+        let ciMinY = imageExtent.height * (1.0 - roiBottomY)  // 0.15 from bottom
         let ciMaxY = imageExtent.height * (1.0 - roiTopY)     // 0.62 from bottom
         return CGRect(x: 0, y: ciMinY, width: imageExtent.width, height: ciMaxY - ciMinY)
     }
@@ -1592,7 +1592,7 @@ final class LaneDetector: ObservableObject {
             leftStateA = state[0]
             leftState = state
             let minY = leftFit.map { $0.y }.min() ?? 0.42
-            let maxY = leftFit.map { $0.y }.max() ?? 0.95
+            let maxY = leftFit.map { $0.y }.max() ?? 0.85
             let startY = max(0.02, min(0.98, minY))
             let endY = max(0.02, min(0.98, maxY))
             smoothedLeft = sampleQuadraticPoints(a: state[0], b: state[1], c: state[2], startY: startY, endY: endY)
@@ -1604,7 +1604,7 @@ final class LaneDetector: ObservableObject {
             framesSinceConfidentLeft += 1
             if leftKF.isInGracePeriod(), let state = Optional(leftKF.getState()), state != [0, 0, 0] {
                 let startY = 0.42
-                let endY = 0.95
+                let endY = 0.85
                 leftStateA = state[0]
                 leftState = state
                 smoothedLeft = sampleQuadraticPoints(a: state[0], b: state[1], c: state[2], startY: startY, endY: endY)
@@ -1624,7 +1624,7 @@ final class LaneDetector: ObservableObject {
             rightStateA = state[0]
             rightState = state
             let minY = rightFit.map { $0.y }.min() ?? 0.42
-            let maxY = rightFit.map { $0.y }.max() ?? 0.95
+            let maxY = rightFit.map { $0.y }.max() ?? 0.85
             let startY = max(0.02, min(0.98, minY))
             let endY = max(0.02, min(0.98, maxY))
             smoothedRight = sampleQuadraticPoints(a: state[0], b: state[1], c: state[2], startY: startY, endY: endY)
@@ -1635,7 +1635,7 @@ final class LaneDetector: ObservableObject {
             framesSinceConfidentRight += 1
             if rightKF.isInGracePeriod(), let state = Optional(rightKF.getState()), state != [0, 0, 0] {
                 let startY = 0.42
-                let endY = 0.95
+                let endY = 0.85
                 rightStateA = state[0]
                 rightState = state
                 smoothedRight = sampleQuadraticPoints(a: state[0], b: state[1], c: state[2], startY: startY, endY: endY)
@@ -1881,9 +1881,9 @@ final class LaneDetector: ObservableObject {
 
     // MARK: - Single-Line Lane Synthesis
 
-    /// Perspective lane width: w(y) = 0.14 + 0.30 * ((y - 0.38) / (0.95 - 0.38))
+    /// Perspective lane width: w(y) = 0.14 + 0.30 * ((y - 0.38) / (0.85 - 0.38))
     /// At top (roiTopY=0.38): w = 0.14 (narrow)
-    /// At bottom (roiBottomY=0.95): w = 0.44 (wide)
+    /// At bottom (roiBottomY=0.85): w = 0.44 (wide)
     func laneWidthAtY(_ y: CGFloat) -> CGFloat {
         let t = (y - roiTopY) / (roiBottomY - roiTopY)
         let clampedT = max(0, min(1, t))
@@ -1922,7 +1922,7 @@ final class LaneDetector: ObservableObject {
         _ = distanceAhead
 
         // Map distance to normalized y range: 1.5s at typical highway speed (~25 m/s) = 37.5m
-        // In normalized coords, we span from roiTopY (0.38) to roiBottomY (0.95)
+        // In normalized coords, we span from roiTopY (0.38) to roiBottomY (0.85)
         // The kinematic trajectory x(y) = a*y^2 defines center path
         // Generate parallel rails using perspective lane width w(y)
 
@@ -2377,14 +2377,14 @@ extension LaneDetector {
         setTestLaneState(leftPoints: leftPoints, rightPoints: rightPoints, leftConfidence: 0.8, rightConfidence: 0.8)
     }
 
-    /// Returns the bottom X coordinate (at y ≈ 0.95) of the left lane, or nil if not available
+    /// Returns the bottom X coordinate (at y ≈ 0.85) of the left lane, or nil if not available
     internal func getLeftLaneBottomX() -> CGFloat? {
         stateLock.lock()
         defer { stateLock.unlock() }
         return internalLeftLanePoints.last?.x
     }
 
-    /// Returns the bottom X coordinate (at y ≈ 0.95) of the right lane, or nil if not available
+    /// Returns the bottom X coordinate (at y ≈ 0.85) of the right lane, or nil if not available
     internal func getRightLaneBottomX() -> CGFloat? {
         stateLock.lock()
         defer { stateLock.unlock() }
